@@ -1,0 +1,81 @@
+# =============================================================================
+# 🛡️ Inter-Agent Zero-Trust Security + CUDA vLLM (v0.32.0 / CUDA 12.x) Stack
+# =============================================================================
+# Tuned for Windows 11 + Docker Desktop (WSL2) + NVIDIA RTX 4060 Laptop (8 GB VRAM)
+# Model: cyankiwi/Qwen3.5-4B-AWQ-4bit (~4.04 GB disk, ~3.1 GB VRAM with --language-model-only)
+# Model Storage: E:\AI_Models (mounted to /root/.cache/huggingface)
+
+services:
+  vllm:
+    image: vllm/vllm-openai:v0.32.0
+    container_name: inter-agent-vllm
+    restart: unless-stopped
+    ipc: host
+    ports:
+      - "127.0.0.1:8000:8000"
+    environment:
+      - HF_HOME=/root/.cache/huggingface
+      - HF_TOKEN=${HF_TOKEN:-}
+      - VLLM_WORKER_MULTIPROC_METHOD=spawn
+    volumes:
+      # Stores downloaded HuggingFace models directly in E:\AI_Models
+      - ${HF_CACHE_DIR:-E:/AI_Models}:/root/.cache/huggingface
+    command:
+      - --model
+      - ${VLLM_MODEL:-cyankiwi/Qwen3.5-4B-AWQ-4bit}
+      - --host
+      - 0.0.0.0
+      - --port
+      - "8000"
+      - --language-model-only
+      - --enable-auto-tool-choice
+      - --tool-call-parser
+      - qwen3_coder
+      - --reasoning-parser
+      - qwen3
+      - --default-chat-template-kwargs
+      - '{"enable_thinking": false}'
+      - --gpu-memory-utilization
+      - "0.80"
+      - --max-model-len
+      - "8192"
+      - --max-num-seqs
+      - "16"
+      - --max-num-batched-tokens
+      - "2048"
+      - --max-cudagraph-capture-size
+      - "64"
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 30
+      start_period: 60s
+
+  security-broker:
+    profiles: ["full"]
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: inter-agent-security-broker
+    restart: unless-stopped
+    depends_on:
+      vllm:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:4100:4100"
+    environment:
+      - PORT=4100
+      - LLM_PROVIDER=vllm
+      - VLLM_BASE_URL=http://vllm:8000/v1
+      - VLLM_MODEL=${VLLM_MODEL:-cyankiwi/Qwen3.5-4B-AWQ-4bit}
+      - LLM_MAX_CONCURRENCY=16
+    volumes:
+      - ./logs:/app/logs
