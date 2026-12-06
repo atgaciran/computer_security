@@ -90,6 +90,10 @@ quarantineManager.on("agent-quarantined", (record: QuarantineRecord) => {
   broadcastSse("agent-quarantined", record);
 });
 
+fleet.setEphemeralChangeListener((activeSubagents) => {
+  broadcastSse("subagents-updated", activeSubagents);
+});
+
 // ─── HTTP Helpers ───────────────────────────────────────────────────────────
 
 function setCors(res: ServerResponse): void {
@@ -236,6 +240,7 @@ const server = createServer(async (req, res) => {
       sendJson(res, 200, {
         llmProvider: llm.providerName,
         agents: agentList,
+        activeSubagents: fleet.listActiveEphemeralAgents(),
         policyRules: DEFAULT_FLEET_POLICY_RULES,
         pendingHitl: hitlGate.getPendingRequests(),
         hitlTimeoutMs: hitlGate.getTimeoutMs(),
@@ -368,6 +373,15 @@ const server = createServer(async (req, res) => {
       await broadcastAuditUpdate();
       broadcastSse("quarantine-updated", quarantineManager.listQuarantined());
       sendJson(res, 200, { ok: true, scenario, result });
+      return;
+    }
+
+    // Paginated Audit Ledger Endpoint
+    if (method === "GET" && url.pathname === "/api/audit") {
+      const page = Number(url.searchParams.get("page") ?? 1);
+      const pageSize = Number(url.searchParams.get("pageSize") ?? 10);
+      const result = await auditLedger.getPaginatedEntries(page, pageSize);
+      sendJson(res, 200, result);
       return;
     }
 

@@ -125,6 +125,37 @@ export class AuditLedger {
     }
   }
 
+  async getPaginatedEntries(
+    page = 1,
+    pageSize = 10,
+  ): Promise<{
+    entries: AuditEntry[];
+    total: number;
+    page: number;
+    pageSize: number;
+    totalPages: number;
+  }> {
+    const safePageSize = Math.min(100, Math.max(1, Math.floor(pageSize)));
+    try {
+      const content = await readFile(this.filePath, "utf-8");
+      const lines = content.trim().split("\n").filter(Boolean);
+      const total = lines.length;
+      const totalPages = Math.max(1, Math.ceil(total / safePageSize));
+      const safePage = Math.min(totalPages, Math.max(1, Math.floor(page)));
+
+      // Newest first without parsing the entire file unnecessarily
+      const reversed = lines.slice().reverse();
+      const start = (safePage - 1) * safePageSize;
+      const entries = reversed
+        .slice(start, start + safePageSize)
+        .map((line) => JSON.parse(line) as AuditEntry);
+
+      return { entries, total, page: safePage, pageSize: safePageSize, totalPages };
+    } catch {
+      return { entries: [], total: 0, page: 1, pageSize: safePageSize, totalPages: 1 };
+    }
+  }
+
   async verifyIntegrity(): Promise<{ valid: boolean; totalEntries: number; brokenAt?: number }> {
     try {
       const content = await readFile(this.filePath, "utf-8");

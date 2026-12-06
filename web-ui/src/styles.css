@@ -444,7 +444,7 @@ th {
 .chat-card {
   display: flex;
   flex-direction: column;
-  height: 440px;
+  height: 500px;
   min-width: 0;
 }
 
@@ -611,7 +611,26 @@ th {
 .agents-card {
   display: flex;
   flex-direction: column;
-  height: 440px;
+  height: 500px;
+}
+
+.inline-hitl {
+  width: 100%;
+  max-width: 92%;
+}
+
+.quarantine-banner {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.pagination {
+  margin-top: 14px;
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 12px;
 }
 
 .muted-inline {

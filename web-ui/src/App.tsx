@@ -47,6 +47,14 @@ interface StageStepRecord {
   hasConfidentialE2ee?: boolean;
 }
 
+interface EphemeralSubagentInfo {
+  agentId: string;
+  role: string;
+  taskId: string;
+  tenantId: string;
+  spawnedAt: string;
+}
+
 interface TaskExecutionReport {
   taskId: string;
   goal: string;
@@ -55,6 +63,8 @@ interface TaskExecutionReport {
   steps: StageStepRecord[];
   finalResponse?: string;
   verifiedSources?: Array<{ url: string; domainTier: string }>;
+  ephemeralAgentsSpawned?: number;
+  ephemeralAgentsDestroyed?: number;
   durationMs: number;
   completed: boolean;
 }
@@ -67,26 +77,6 @@ interface ChatMessage {
   steps?: StageStepRecord[];
   sources?: Array<{ url: string; domainTier: string }>;
   meta?: string;
-}
-
-const ROLE_LABELS: Array<{ role: string; label: string }> = [
-  { role: "planner", label: "Planner" },
-  { role: "router", label: "Router" },
-  { role: "coordinator", label: "Coordinator" },
-  { role: "researcher", label: "Researcher" },
-  { role: "coder", label: "Coder" },
-  { role: "analyst", label: "Analyst" },
-  { role: "verifier", label: "Verifier" },
-  { role: "sandbox_executor", label: "Sandbox Executor" },
-  { role: "tool_broker", label: "Tool Broker" },
-  { role: "memory_custodian", label: "Memory Custodian" },
-  { role: "dlp_auditor", label: "DLP Auditor" },
-  { role: "watchdog", label: "Watchdog" },
-];
-
-function extractRole(agentId: string): string {
-  // Matches both static IDs ("researcher-001") and ephemeral IDs ("researcher-a1b2-04")
-  return agentId.replace(/-[0-9a-f]{4}-\d+$/, "").replace(/-\d+$/, "");
 }
 
 function nowTime(): string {
@@ -167,33 +157,64 @@ export default function App() {
   const [pendingHitl, setPendingHitl] = useState<HitlRequest[]>([]);
   const [quarantined, setQuarantined] = useState<QuarantineRecord[]>([]);
   const [auditEntries, setAuditEntries] = useState<AuditEntry[]>([]);
+  const [auditPage, setAuditPage] = useState(1);
+  const [auditPageSize, setAuditPageSize] = useState(10);
+  const [auditTotal, setAuditTotal] = useState(0);
+  const [auditTotalPages, setAuditTotalPages] = useState(1);
   const [integrity, setIntegrity] = useState<AuditIntegrity>({ valid: true, totalEntries: 0 });
 
   const [messages, setMessages] = useState<ChatMessage[]>([
     {
       id: "welcome",
       sender: "system",
-      text: "Merhaba. Aşağıya bir görev yazdığında ilgili ajanlar otomatik olarak izole alanda paralel çalışır; kritik bir işlem gerekirse onayına sunulur.",
+      text: "Merhaba. Aşağıya bir görev yazdığında yalnızca gereken geçici subagentlar otomatik doğar; kritik bir işlem gerekirse doğrudan burada onayına sunulur.",
       time: nowTime(),
     },
   ]);
   const [goalInput, setGoalInput] = useState("");
   const [taskRunning, setTaskRunning] = useState(false);
-  const [activeRoles, setActiveRoles] = useState<Set<string>>(new Set());
+  const [activeSubagents, setActiveSubagents] = useState<EphemeralSubagentInfo[]>([]);
+  const [lastTaskSubagentCount, setLastTaskSubagentCount] = useState<number | null>(null);
 
-  const [operatorName, setOperatorName] = useState("admin");
   const [decisionNotes, setDecisionNotes] = useState<Record<string, string>>({});
   const [statusBanner, setStatusBanner] = useState<string | null>(null);
-  const [busyScenario, setBusyScenario] = useState<string | null>(null);
+  const [auditNotice, setAuditNotice] = useState<{ valid: boolean; text: string } | null>(null);
 
   const chatListRef = useRef<HTMLDivElement | null>(null);
+  const auditPageRef = useRef(1);
+  const auditPageSizeRef = useRef(10);
+
+  useEffect(() => {
+    auditPageRef.current = auditPage;
+    auditPageSizeRef.current = auditPageSize;
+  }, [auditPage, auditPageSize]);
+
+  async function fetchAuditPage(page = auditPageRef.current, pageSize = auditPageSizeRef.current) {
+    try {
+      const res = await fetch(`/api/audit?page=${page}&pageSize=${pageSize}`);
+      if (!res.ok) return;
+      const data = (await res.json()) as {
+        entries: AuditEntry[];
+        total: number;
+        page: number;
+        pageSize: number;
+        totalPages: number;
+      };
+      setAuditEntries(data.entries);
+      setAuditTotal(data.total);
+      setAuditPage(data.page);
+      setAuditTotalPages(data.totalPages);
+    } catch {
+      // ignore
+    }
+  }
 
   useEffect(() => {
     const el = chatListRef.current;
     if (el) {
       el.scrollTop = el.scrollHeight;
     }
-  }, [messages]);
+  }, [messages, pendingHitl]);
 
   function pushChat(msg: Omit<ChatMessage, "id" | "time">) {
     setMessages((prev) => [
@@ -208,10 +229,11 @@ export default function App() {
       if (!res.ok) return;
       const data = await res.json();
       setLlmProvider(data.llmProvider ?? "mock");
+      setActiveSubagents(data.activeSubagents ?? []);
       setPendingHitl(data.pendingHitl ?? []);
       setQuarantined(data.quarantinedAgents ?? []);
-      setAuditEntries(data.auditEntries ?? []);
       setIntegrity(data.auditIntegrity ?? { valid: true, totalEntries: 0 });
+      await fetchAuditPage(auditPageRef.current, auditPageSizeRef.current);
     } catch {
       setStatusBanner("Sunucuya bağlanılamadı (port 4100).");
     }
@@ -234,28 +256,15 @@ export default function App() {
 
     es.addEventListener("task-started", () => {
       setTaskRunning(true);
-      setActiveRoles(new Set(["planner", "router"]));
     });
 
-    es.addEventListener("task-step", (ev) => {
-      const step = JSON.parse(ev.data) as StageStepRecord;
-      setActiveRoles((prev) => {
-        const next = new Set(prev);
-        next.add(extractRole(step.from));
-        next.add(extractRole(step.to));
-        return next;
-      });
+    es.addEventListener("subagents-updated", (ev) => {
+      setActiveSubagents(JSON.parse(ev.data) as EphemeralSubagentInfo[]);
     });
 
     es.addEventListener("hitl-requested", (ev) => {
       const req = JSON.parse(ev.data) as HitlRequest;
       setPendingHitl((prev) => [req, ...prev.filter((r) => r.requestId !== req.requestId)]);
-      setActiveRoles((prev) => new Set([...prev, extractRole(req.senderId), extractRole(req.receiverId)]));
-      pushChat({
-        sender: "system",
-        text: `Kritik işlem için onayın bekleniyor: ${req.senderId} → ${req.receiverId} (${req.action})`,
-        meta: req.summary,
-      });
     });
 
     es.addEventListener("hitl-resolved", (ev) => {
@@ -280,7 +289,10 @@ export default function App() {
     es.addEventListener("task-completed", (ev) => {
       const report = JSON.parse(ev.data) as TaskExecutionReport;
       setTaskRunning(false);
-      setActiveRoles(new Set());
+      setActiveSubagents([]);
+      if (typeof report.ephemeralAgentsSpawned === "number") {
+        setLastTaskSubagentCount(report.ephemeralAgentsSpawned);
+      }
       pushChat({
         sender: "system",
         text:
@@ -297,7 +309,7 @@ export default function App() {
     es.addEventListener("task-error", (ev) => {
       const d = JSON.parse(ev.data) as { error: string };
       setTaskRunning(false);
-      setActiveRoles(new Set());
+      setActiveSubagents([]);
       pushChat({ sender: "system", text: `Hata: ${d.error}` });
     });
 
@@ -305,12 +317,10 @@ export default function App() {
       const payload = JSON.parse(ev.data) as
         | AuditEntry[]
         | { entries: AuditEntry[]; integrity: AuditIntegrity };
-      if (Array.isArray(payload)) {
-        setAuditEntries(payload);
-      } else {
-        setAuditEntries(payload.entries);
+      if (!Array.isArray(payload)) {
         setIntegrity(payload.integrity);
       }
+      void fetchAuditPage(auditPageRef.current, auditPageSizeRef.current);
     });
 
     return () => es.close();
@@ -321,7 +331,6 @@ export default function App() {
     if (!goal || taskRunning) return;
     setGoalInput("");
     setTaskRunning(true);
-    setActiveRoles(new Set(["planner"]));
     pushChat({ sender: "user", text: goal });
 
     try {
@@ -333,12 +342,10 @@ export default function App() {
       if (!res.ok) {
         const err = await res.json().catch(() => ({}));
         setTaskRunning(false);
-        setActiveRoles(new Set());
         pushChat({ sender: "system", text: `Hata: ${err.error ?? "Görev başlatılamadı"}` });
       }
     } catch {
       setTaskRunning(false);
-      setActiveRoles(new Set());
       pushChat({ sender: "system", text: "Sunucuya bağlanılamadı." });
     }
   }
@@ -352,7 +359,7 @@ export default function App() {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         approved,
-        decidedBy: operatorName || "operator",
+        decidedBy: "admin",
         reason,
       }),
     });
@@ -372,36 +379,16 @@ export default function App() {
     }
   }
 
-  async function triggerScenario(scenario: string) {
-    setBusyScenario(scenario);
-    setStatusBanner(null);
-    try {
-      const res = await fetch(`/api/simulate/${encodeURIComponent(scenario)}`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({}),
-      });
-      const data = await res.json();
-      if (scenario === "hitl-deploy") {
-        setStatusBanner("Onay talebi oluşturuldu.");
-      } else if (data.result) {
-        setStatusBanner(`${data.result.outcome}: ${data.result.reason}`);
-      }
-      await refreshState();
-    } finally {
-      setBusyScenario(null);
-    }
-  }
-
   async function verifyAudit() {
     const res = await fetch("/api/audit/verify", { method: "POST" });
     const data = (await res.json()) as AuditIntegrity;
     setIntegrity(data);
-    setStatusBanner(
-      data.valid
+    setAuditNotice({
+      valid: data.valid,
+      text: data.valid
         ? `Denetim zinciri geçerli (${data.totalEntries} kayıt).`
         : `Bütünlük ihlali tespit edildi (satır #${data.brokenAt}).`,
-    );
+    });
   }
 
   function outcomeBadgeClass(outcome: string): string {
@@ -410,16 +397,13 @@ export default function App() {
     return "badge badge-danger";
   }
 
-  const quarantinedRoles = new Set(quarantined.map((q) => extractRole(q.agentId)));
-  const hitlWaitingRoles = new Set(
-    pendingHitl.flatMap((h) => [extractRole(h.senderId), extractRole(h.receiverId)]),
-  );
+  const quarantinedIds = new Set(quarantined.map((q) => q.agentId));
+  const hitlWaitingIds = new Set(pendingHitl.flatMap((h) => [h.senderId, h.receiverId]));
 
-  function getRoleStatus(role: string): { label: string; cls: string } {
-    if (quarantinedRoles.has(role)) return { label: "Karantinada", cls: "status-danger" };
-    if (hitlWaitingRoles.has(role)) return { label: "Onay Bekliyor", cls: "status-warn" };
-    if (activeRoles.has(role)) return { label: "Çalışıyor", cls: "status-active" };
-    return { label: "Hazır", cls: "status-idle" };
+  function getSubagentStatus(agentId: string): { label: string; cls: string } {
+    if (quarantinedIds.has(agentId)) return { label: "Karantinada", cls: "status-danger" };
+    if (hitlWaitingIds.has(agentId)) return { label: "Onay Bekliyor", cls: "status-warn" };
+    return { label: "Çalışıyor", cls: "status-active" };
   }
 
   return (
@@ -434,23 +418,33 @@ export default function App() {
           <span className={`pill ${connected ? "pill-ok" : "pill-danger"}`}>
             {connected ? "Bağlı" : "Bağlantı Yok"}
           </span>
-          <span className={`pill ${integrity.valid ? "pill-ok" : "pill-danger"}`}>
-            {integrity.valid ? `Audit Geçerli (${integrity.totalEntries})` : `Hata (#${integrity.brokenAt})`}
-          </span>
-          <button className="btn btn-secondary" onClick={verifyAudit}>
-            Doğrula
-          </button>
         </div>
       </header>
 
       {statusBanner && <div className="banner">{statusBanner}</div>}
 
-      {/* Top Section: Chat Workspace + Live Active Agents Window */}
+      {/* Only visible when an agent is quarantined */}
+      {quarantined.length > 0 && (
+        <section className="quarantine-banner">
+          {quarantined.map((q) => (
+            <div key={q.agentId} className="quarantine-item">
+              <div>
+                <strong>Karantina:</strong> <span className="mono">{q.agentId}</span> ({q.strikes} ihlal)
+              </div>
+              <button className="btn btn-secondary" onClick={() => releaseAgent(q.agentId)}>
+                Serbest Bırak
+              </button>
+            </div>
+          ))}
+        </section>
+      )}
+
+      {/* Main Workspace: Chat (with inline HITL approval cards) + Live Active Subagents */}
       <div className="chat-layout">
         <section className="card chat-card">
           <div className="card-header">
-            <h2>Sohbet &amp; Görev Yönetimi</h2>
-            {taskRunning && <span className="badge badge-info">Ajanlar çalışıyor...</span>}
+            <h2>Sohbet</h2>
+            {taskRunning && <span className="badge badge-info">Çalışıyor...</span>}
           </div>
 
           <div className="chat-messages" ref={chatListRef}>
@@ -495,90 +489,14 @@ export default function App() {
                 </div>
               </div>
             ))}
-          </div>
 
-          <div className="chat-composer">
-            <input
-              id="chat-goal-input"
-              name="goal"
-              type="text"
-              value={goalInput}
-              onChange={(e) => setGoalInput(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === "Enter") {
-                  e.preventDefault();
-                  void runAutonomousTask();
-                }
-              }}
-              placeholder="Görev veya mesaj yazın... (ör. Auth modülünü denetle, açığı kapat ve yayınla)"
-            />
-            <button
-              className="btn btn-primary"
-              disabled={taskRunning || !goalInput.trim()}
-              onClick={runAutonomousTask}
-            >
-              {taskRunning ? "Çalışıyor..." : "Gönder"}
-            </button>
-          </div>
-        </section>
-
-        {/* Live Active Agents Window */}
-        <aside className="card agents-card">
-          <div className="card-header">
-            <h2>Aktif Ajanlar</h2>
-            <span className="muted-inline">
-              {quarantined.length > 0
-                ? `${quarantined.length} karantinada`
-                : pendingHitl.length > 0
-                  ? `${pendingHitl.length} onay bekliyor`
-                  : activeRoles.size > 0
-                    ? `${activeRoles.size} aktif`
-                    : "Tümü hazır"}
-            </span>
-          </div>
-          <div className="agent-status-list">
-            {ROLE_LABELS.map(({ role, label }) => {
-              const st = getRoleStatus(role);
-              return (
-                <div key={role} className={`agent-status-row ${st.cls}`}>
-                  <div className="agent-name-wrap">
-                    <span className={`dot ${st.cls}`} />
-                    <span className="agent-label">{label}</span>
-                  </div>
-                  <span className={`agent-state-text ${st.cls}`}>{st.label}</span>
-                </div>
-              );
-            })}
-          </div>
-        </aside>
-      </div>
-
-      {/* Middle Section: Pending Approvals + Quick Security Tests & Quarantine */}
-      <div className="grid-top">
-        <section className="card">
-          <div className="card-header">
-            <h2>Onay Bekleyenler ({pendingHitl.length})</h2>
-            <label className="operator-input" htmlFor="operator-name-input">
-              Operatör
-              <input
-                id="operator-name-input"
-                name="operatorName"
-                value={operatorName}
-                onChange={(e) => setOperatorName(e.target.value)}
-                placeholder="admin"
-              />
-            </label>
-          </div>
-
-          {pendingHitl.length === 0 ? (
-            <div className="empty-state">Şu anda onay bekleyen bir işlem yok.</div>
-          ) : (
-            <div className="hitl-list">
-              {pendingHitl.map((req) => (
-                <div key={req.requestId} className="hitl-item">
+            {/* Inline HITL Approval Cards — appear ONLY when human confirmation is required */}
+            {pendingHitl.map((req) => (
+              <div key={req.requestId} className="chat-row">
+                <div className="hitl-item inline-hitl">
                   <div className="hitl-meta">
                     <span className="route">
-                      {req.senderId} → {req.receiverId}
+                      Onay Gerekli: {req.senderId} → {req.receiverId}
                     </span>
                     <span className="badge badge-warn">{req.action}</span>
                   </div>
@@ -589,7 +507,7 @@ export default function App() {
                       id={`note-${req.requestId}`}
                       name={`note-${req.requestId}`}
                       type="text"
-                      placeholder="Not (opsiyonel)"
+                      placeholder="Karar notu (opsiyonel)"
                       value={decisionNotes[req.requestId] ?? ""}
                       onChange={(e) =>
                         setDecisionNotes((prev) => ({ ...prev, [req.requestId]: e.target.value }))
@@ -609,81 +527,127 @@ export default function App() {
                     </button>
                   </div>
                 </div>
-              ))}
-            </div>
-          )}
-        </section>
+              </div>
+            ))}
+          </div>
 
-        <section className="card">
-          <h2>Güvenlik Testleri</h2>
-          <div className="sim-grid">
-            <button
-              className="btn btn-secondary"
-              disabled={busyScenario !== null}
-              onClick={() => triggerScenario("normal")}
-            >
-              Normal Mesaj
-            </button>
-            <button
-              className="btn btn-secondary"
-              disabled={busyScenario !== null}
-              onClick={() => triggerScenario("dlp")}
-            >
-              DLP Maskeleme
-            </button>
-            <button
-              className="btn btn-secondary"
-              disabled={busyScenario !== null}
-              onClick={() => triggerScenario("injection")}
-            >
-              Prompt Injection
-            </button>
-            <button
-              className="btn btn-secondary"
-              disabled={busyScenario !== null}
-              onClick={() => triggerScenario("cross-tenant")}
-            >
-              Cross-Tenant
-            </button>
-            <button
-              className="btn btn-secondary"
-              disabled={busyScenario !== null}
-              onClick={() => triggerScenario("lateral")}
-            >
-              Yatay Hareket
-            </button>
+          <div className="chat-composer">
+            <input
+              id="chat-goal-input"
+              name="goal"
+              type="text"
+              value={goalInput}
+              onChange={(e) => setGoalInput(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") {
+                  e.preventDefault();
+                  void runAutonomousTask();
+                }
+              }}
+              placeholder="Görev veya mesaj yazın... (ör. Auth modülündeki açığı düzelt ve deploy et)"
+            />
             <button
               className="btn btn-primary"
-              disabled={busyScenario !== null}
-              onClick={() => triggerScenario("hitl-deploy")}
+              disabled={taskRunning || !goalInput.trim()}
+              onClick={runAutonomousTask}
             >
-              Onay Testi
+              {taskRunning ? "Çalışıyor..." : "Gönder"}
             </button>
           </div>
+        </section>
 
-          <div className="quarantine-box">
-            <h3>Karantina ({quarantined.length})</h3>
-            {quarantined.length === 0 ? (
-              <p className="muted">Karantinada ajan bulunmuyor.</p>
-            ) : (
-              quarantined.map((q) => (
-                <div key={q.agentId} className="quarantine-item">
-                  <div>
-                    <strong className="mono">{q.agentId}</strong> ({q.strikes} ihlal)
+        {/* Live Active Subagents Window */}
+        <aside className="card agents-card">
+          <div className="card-header">
+            <h2>Aktif Subagentlar</h2>
+            <span className="muted-inline">
+              {quarantined.length > 0
+                ? `${quarantined.length} karantinada`
+                : pendingHitl.length > 0
+                  ? `${pendingHitl.length} onay bekliyor`
+                  : activeSubagents.length > 0
+                    ? `${activeSubagents.length} canlı`
+                    : "Beklemede"}
+            </span>
+          </div>
+          <div className="agent-status-list">
+            {activeSubagents.length === 0 ? (
+              <div className="empty-state">
+                Şu anda çalışan geçici subagent yok. Görev gönderdiğinde yalnızca gereken subagentlar
+                burada canlı oluşur ve görev bitince imha edilir.
+                {lastTaskSubagentCount !== null && (
+                  <div className="bubble-meta" style={{ marginTop: 8 }}>
+                    Son görev: {lastTaskSubagentCount} geçici subagent üretilip temizlendi.
                   </div>
-                  <button className="btn btn-secondary" onClick={() => releaseAgent(q.agentId)}>
-                    Serbest Bırak
-                  </button>
-                </div>
-              ))
+                )}
+              </div>
+            ) : (
+              activeSubagents.map((sa) => {
+                const st = getSubagentStatus(sa.agentId);
+                return (
+                  <div key={sa.agentId} className={`agent-status-row ${st.cls}`}>
+                    <div className="agent-name-wrap">
+                      <span className={`dot ${st.cls}`} />
+                      <div>
+                        <div className="agent-label mono">{sa.agentId}</div>
+                        <div className="muted-inline">{sa.role}</div>
+                      </div>
+                    </div>
+                    <span className={`agent-state-text ${st.cls}`}>{st.label}</span>
+                  </div>
+                );
+              })
             )}
           </div>
-        </section>
+        </aside>
       </div>
 
-      {/* Bottom Section: Audit Log */}
+      {/* Bottom Section: Paginated Audit Log */}
       <section className="card">
-        <h2>Denetim Kayıtları</h2>
+        <div className="card-header">
+          <h2>Denetim Kayıtları ({auditTotal})</h2>
+          <div className="header-controls">
+            <span className={`pill ${integrity.valid ? "pill-ok" : "pill-danger"}`}>
+              {integrity.valid
+                ? `Zincir Geçerli (${integrity.totalEntries})`
+                : `Bütünlük Hatası (#${integrity.brokenAt})`}
+            </span>
+            <button className="btn btn-secondary" onClick={verifyAudit}>
+              Doğrula
+            </button>
+            <label className="operator-input" htmlFor="audit-page-size">
+              Sayfa başı
+              <select
+                id="audit-page-size"
+                name="auditPageSize"
+                value={auditPageSize}
+                onChange={(e) => {
+                  const nextSize = Number(e.target.value);
+                  setAuditPageSize(nextSize);
+                  setAuditPage(1);
+                  void fetchAuditPage(1, nextSize);
+                }}
+              >
+                <option value={10}>10</option>
+                <option value={25}>25</option>
+                <option value={50}>50</option>
+              </select>
+            </label>
+          </div>
+        </div>
+        {auditNotice && (
+          <div
+            className="banner"
+            style={{
+              marginBottom: 12,
+              background: auditNotice.valid ? "#ecfdf5" : "#fef2f2",
+              borderColor: auditNotice.valid ? "#a7f3d0" : "#fecaca",
+              color: auditNotice.valid ? "#047857" : "#b91c1c",
+            }}
+          >
+            {auditNotice.text}
+          </div>
+        )}
         <div className="table-wrap">
           <table>
             <thead>
@@ -724,6 +688,27 @@ export default function App() {
             </tbody>
           </table>
         </div>
+        {auditTotalPages > 1 && (
+          <div className="pagination">
+            <button
+              className="btn btn-secondary"
+              disabled={auditPage <= 1}
+              onClick={() => void fetchAuditPage(auditPage - 1, auditPageSize)}
+            >
+              ← Önceki
+            </button>
+            <span className="muted-inline">
+              Sayfa {auditPage} / {auditTotalPages}
+            </span>
+            <button
+              className="btn btn-secondary"
+              disabled={auditPage >= auditTotalPages}
+              onClick={() => void fetchAuditPage(auditPage + 1, auditPageSize)}
+            >
+              Sonraki →
+            </button>
+          </div>
+        )}
       </section>
     </div>
   );

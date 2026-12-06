@@ -31,6 +31,14 @@ export interface FleetSimulationStats {
 
 const DEFAULT_TENANTS = ["tenant-finance", "tenant-engineering", "tenant-secops"];
 
+export interface EphemeralAgentInfo {
+  agentId: string;
+  role: AgentRole;
+  taskId: string;
+  tenantId: string;
+  spawnedAt: string;
+}
+
 export class AgentFleetManager {
   private readonly broker: InterAgentSecurityBroker;
   private readonly llm: LlmAdapter;
@@ -39,6 +47,8 @@ export class AgentFleetManager {
   private readonly tenants: Set<string> = new Set();
   /** Tracks ephemeral agents grouped by taskId for automatic teardown */
   private readonly ephemeralByTask: Map<string, string[]> = new Map();
+  private readonly ephemeralMeta: Map<string, EphemeralAgentInfo> = new Map();
+  private onEphemeralChange?: (active: EphemeralAgentInfo[]) => void;
   private ephemeralSeq = 0;
   readonly maxConcurrentSubagents: number;
   readonly maxSpawnDepth: number;
@@ -53,6 +63,14 @@ export class AgentFleetManager {
     this.maxConcurrentSubagents =
       options.maxConcurrentSubagents ?? Number(process.env.MAX_CONCURRENT_SUBAGENTS ?? 16);
     this.maxSpawnDepth = options.maxSpawnDepth ?? Number(process.env.MAX_SPAWN_DEPTH ?? 1);
+  }
+
+  setEphemeralChangeListener(listener: (active: EphemeralAgentInfo[]) => void): void {
+    this.onEphemeralChange = listener;
+  }
+
+  listActiveEphemeralAgents(): EphemeralAgentInfo[] {
+    return Array.from(this.ephemeralMeta.values());
   }
 
   /**
@@ -107,6 +125,15 @@ export class AgentFleetManager {
     taskList.push(agentId);
     this.ephemeralByTask.set(params.taskId, taskList);
 
+    this.ephemeralMeta.set(agentId, {
+      agentId,
+      role: params.role,
+      taskId: params.taskId,
+      tenantId: params.tenantId,
+      spawnedAt: new Date().toISOString(),
+    });
+    this.onEphemeralChange?.(this.listActiveEphemeralAgents());
+
     return agent;
   }
 
@@ -128,10 +155,12 @@ export class AgentFleetManager {
         }
         this.agents.delete(agentId);
       }
+      this.ephemeralMeta.delete(agentId);
       this.broker.unregisterAgent(agentId);
     }
     this.ephemeralByTask.delete(taskId);
     this.broker.taskGraph.revokeTask(taskId);
+    this.onEphemeralChange?.(this.listActiveEphemeralAgents());
     return ids.length;
   }
 
