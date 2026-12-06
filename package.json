@@ -1,0 +1,21 @@
+{
+  "name": "inter-agent-security-layer",
+  "version": "1.0.0",
+  "description": "Zero-Trust Information Security Layer for Inter-AI-Agent Communication (Ed25519, AES-256-GCM, RBAC/Capability Policy, Prompt Injection & DLP Guard, HITL Gate, Hash-Chained Audit Ledger)",
+  "type": "module",
+  "scripts": {
+    "demo": "node --env-file-if-exists=.env src/demo.ts",
+    "fleet": "node --env-file-if-exists=.env src/fleet-demo.ts",
+    "task": "node --env-file-if-exists=.env src/task-demo.ts",
+    "server": "node --env-file-if-exists=.env src/server.ts",
+    "typecheck": "tsc --noEmit",
+    "test": "node --test test/security-layer.test.ts"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "typescript": "^5.7.3"
+  },
+  "engines": {
+    "node": ">=22.18.0"
+  }
+}
