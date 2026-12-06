@@ -81,6 +81,16 @@ export class InterAgentSecurityBroker {
     this.agents.set(agent.agentId, agent);
   }
 
+  /** Immediately revokes & removes an ephemeral agent's identity on task teardown */
+  unregisterAgent(agentId: string): boolean {
+    for (const key of Array.from(this.channelKeys.keys())) {
+      if (key.startsWith(`${agentId}->`) || key.endsWith(`->${agentId}`)) {
+        this.channelKeys.delete(key);
+      }
+    }
+    return this.agents.delete(agentId);
+  }
+
   getAgentCount(): number {
     return this.agents.size;
   }

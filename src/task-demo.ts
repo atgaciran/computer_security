@@ -43,18 +43,6 @@ async function main() {
   const broker = new InterAgentSecurityBroker({ policyEngine, auditLedger, hitlGate });
   const llm = createLlmAdapterFromEnv();
   const fleet = new AgentFleetManager(broker, llm);
-
-  fleet.spawnFleet({
-    planner: 3,
-    router: 3,
-    coordinator: 3,
-    researcher: 6,
-    coder: 6,
-    sandbox_executor: 3,
-    analyst: 6,
-    verifier: 3,
-  });
-
   const engine = new SecureTaskEngine({ broker, fleet, llm });
 
   console.log("=== 🚀 SECURE PARALLEL DAG TASK ENGINE (ANTIGRAVITY / OPENCODE MODE) ===");

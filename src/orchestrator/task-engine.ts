@@ -1,14 +1,12 @@
 /**
- * Secure Autonomous Parallel DAG Task Engine (Antigravity / OpenCode Style)
+ * Secure Autonomous Parallel DAG Task Engine (Dynamic Ephemeral Subagent Model)
  *
- * Accepts a high-level user goal, decomposes it via the active LLM provider
- * (Mock, local Ollama, vLLM, or OpenAI-compatible API), and executes a
- * multi-stage parallel Fan-Out / Fan-In DAG across isolated Zero-Trust agents:
- *
- *   Stage 0: Planner -> Router -> Coordinator (Task Decomposition & Dispatch)
- *   Stage 1: Parallel Fan-Out (Researcher || Coder || Analyst via Promise.all)
- *   Stage 2: Maker-Checker Fan-In (Independent Verifier -> Coordinator)
- *   Stage 3: Privileged Sandbox Deployment (ReBAC Grant + JIT Token + Field E2EE + HITL)
+ * Follows the modern Claude Code / OpenCode / LangGraph Send architecture:
+ *  - Zero idle pre-spawned task agents
+ *  - Dynamically spawns ONLY the exact ephemeral agents needed for THIS task
+ *    (each with fresh one-time Ed25519 + X25519 keys & isolated context)
+ *  - Enforces fork-bomb guardrails (maxSpawnDepth, maxConcurrentSubagents)
+ *  - Automatically destroys all ephemeral identities & revokes ReBAC task edges on completion
  */
 
 import { randomUUID } from "node:crypto";
@@ -40,6 +38,9 @@ export interface TaskExecutionReport {
   finalResponse: string;
   /** Verified external source URLs cross-checked during research */
   verifiedSources: Array<{ url: string; domainTier: string }>;
+  /** Number of ephemeral agents dynamically spawned and destroyed for this task */
+  ephemeralAgentsSpawned: number;
+  ephemeralAgentsDestroyed: number;
   durationMs: number;
   completed: boolean;
 }
@@ -59,14 +60,9 @@ export class SecureTaskEngine {
     this.llm = params.llm;
   }
 
-  private pickAgent(role: Parameters<AgentFleetManager["getAgentsByRole"]>[0], tenantId: string) {
-    const candidates = this.fleet.getAgentsByRole(role);
-    return candidates.find((a) => a.tenantId === tenantId) ?? candidates[0];
-  }
-
   /**
    * Automatic Router classification: inspects the user's goal and locks execution
-   * into the appropriate isolated tenant behind the scenes (no manual dropdown needed).
+   * into the appropriate isolated tenant behind the scenes.
    */
   static classifyTenantForGoal(goal: string): string {
     const lower = goal.toLowerCase();
@@ -88,119 +84,114 @@ export class SecureTaskEngine {
     const taskId = `dag-${randomUUID().slice(0, 8)}`;
     const tenantId = params.tenantId ?? SecureTaskEngine.classifyTenantForGoal(params.goal);
     const steps: StageStepRecord[] = [];
+    let spawnedCount = 0;
+
     const pushStep = (step: StageStepRecord) => {
       steps.push(step);
       params.onStep?.(step);
     };
 
-    const planner = this.pickAgent("planner", tenantId);
-    const router = this.pickAgent("router", tenantId);
-    const coordinator = this.pickAgent("coordinator", tenantId);
-    const verifier = this.pickAgent("verifier", tenantId);
-    const sandboxExec = this.pickAgent("sandbox_executor", tenantId);
+    const spawnForTask = (role: Parameters<AgentFleetManager["getAgentsByRole"]>[0]) => {
+      spawnedCount++;
+      return this.fleet.spawnEphemeralAgent({ role, tenantId, taskId, depth: 1 });
+    };
 
-    if (!planner || !router || !coordinator || !verifier || !sandboxExec) {
-      throw new Error("Fleet missing required roles (planner, router, coordinator, verifier, sandbox_executor).");
-    }
+    try {
+      // ── Stage 0: Dynamically spawn orchestration chain on demand ──
+      const planner = spawnForTask("planner");
+      const router = spawnForTask("router");
+      const coordinator = spawnForTask("coordinator");
 
-    // ── Stage 0: Autonomous Planning & Routing ──
-    const plan: TaskPlan = this.llm.decomposeTask
-      ? await this.llm.decomposeTask(params.goal)
-      : {
-          goal: params.goal,
-          parallelSubtasks: [
-            {
-              id: "s1",
-              title: "Research",
-              assignedRole: "researcher",
-              prompt: params.goal,
-              requiresVerification: true,
-            },
-          ],
-          requiresDeployment: false,
-        };
+      const plan: TaskPlan = this.llm.decomposeTask
+        ? await this.llm.decomposeTask(params.goal)
+        : {
+            goal: params.goal,
+            parallelSubtasks: [
+              {
+                id: "s1",
+                title: "Research",
+                assignedRole: "researcher",
+                prompt: params.goal,
+                requiresVerification: true,
+              },
+            ],
+            requiresDeployment: false,
+          };
 
-    const routeRes = await planner.sendToPeer({
-      receiverId: router.agentId,
-      action: "route_task",
-      content: `Task plan (${taskId}) with ${plan.parallelSubtasks.length} parallel subtasks for: ${params.goal}`,
-      taskId,
-    });
-    pushStep({
-      stage: 0,
-      from: planner.agentId,
-      to: router.agentId,
-      action: "route_task",
-      delivered: routeRes.delivered,
-      outcome: routeRes.outcome,
-      reason: routeRes.reason,
-    });
+      const routeRes = await planner.sendToPeer({
+        receiverId: router.agentId,
+        action: "route_task",
+        content: `Task plan (${taskId}) with ${plan.parallelSubtasks.length} subtasks for: ${params.goal}`,
+        taskId,
+      });
+      pushStep({
+        stage: 0,
+        from: planner.agentId,
+        to: router.agentId,
+        action: "route_task",
+        delivered: routeRes.delivered,
+        outcome: routeRes.outcome,
+        reason: routeRes.reason,
+      });
 
-    const dispatchRes = await router.sendToPeer({
-      receiverId: coordinator.agentId,
-      action: "dispatch_task",
-      content: `Dispatching task ${taskId} to tenant "${tenantId}" coordinator.`,
-      taskId,
-    });
-    pushStep({
-      stage: 0,
-      from: router.agentId,
-      to: coordinator.agentId,
-      action: "dispatch_task",
-      delivered: dispatchRes.delivered,
-      outcome: dispatchRes.outcome,
-      reason: dispatchRes.reason,
-    });
+      const dispatchRes = await router.sendToPeer({
+        receiverId: coordinator.agentId,
+        action: "dispatch_task",
+        content: `Dispatching task ${taskId} to tenant "${tenantId}" coordinator.`,
+        taskId,
+      });
+      pushStep({
+        stage: 0,
+        from: router.agentId,
+        to: coordinator.agentId,
+        action: "dispatch_task",
+        delivered: dispatchRes.delivered,
+        outcome: dispatchRes.outcome,
+        reason: dispatchRes.reason,
+      });
 
-    // ── Stage 1A: Parallel Fan-Out (Researcher [Live WebGuard] || optional Coder) ──
-    const primaryWorkers = plan.parallelSubtasks.filter(
-      (s) => s.assignedRole === "researcher" || s.assignedRole === "coder",
-    );
-    const analystSubtasks = plan.parallelSubtasks.filter((s) => s.assignedRole === "analyst");
-    let liveResearchContext: string | undefined;
-    let verifiedSources: Array<{ url: string; domainTier: string }> = [];
+      const verifier = spawnForTask("verifier");
+      const analyst = spawnForTask("analyst");
 
-    const workerOutputs = await Promise.all(
-      primaryWorkers.map(async (subtask, idx) => {
-        const workerPool = this.fleet
-          .getAgentsByRole(subtask.assignedRole)
-          .filter((a) => a.tenantId === tenantId);
-        const worker =
-          workerPool[idx % Math.max(1, workerPool.length)] ??
-          this.pickAgent(subtask.assignedRole, tenantId);
+      // ── Stage 1A: Dynamic Parallel Fan-Out (exact N ephemeral workers needed!) ──
+      const primaryWorkers = plan.parallelSubtasks.filter(
+        (s) => s.assignedRole === "researcher" || s.assignedRole === "coder",
+      );
+      const analystSubtasks = plan.parallelSubtasks.filter((s) => s.assignedRole === "analyst");
+      let liveResearchContext: string | undefined;
+      let verifiedSources: Array<{ url: string; domainTier: string }> = [];
 
-        if (!worker) return null;
+      const workerOutputs = await Promise.all(
+        primaryWorkers.map(async (subtask) => {
+          const worker = spawnForTask(subtask.assignedRole);
 
-        const delegateAction =
-          subtask.assignedRole === "researcher" ? "delegate_research" : "delegate_code";
-        const delRes = await coordinator.sendToPeer({
-          receiverId: worker.agentId,
-          action: delegateAction,
-          content: subtask.prompt,
-          taskId,
-        });
-        pushStep({
-          stage: 1,
-          from: coordinator.agentId,
-          to: worker.agentId,
-          action: delegateAction,
-          delivered: delRes.delivered,
-          outcome: delRes.outcome,
-          reason: delRes.reason,
-        });
+          const delegateAction =
+            subtask.assignedRole === "researcher" ? "delegate_research" : "delegate_code";
+          const delRes = await coordinator.sendToPeer({
+            receiverId: worker.agentId,
+            action: delegateAction,
+            content: subtask.prompt,
+            taskId,
+          });
+          pushStep({
+            stage: 1,
+            from: coordinator.agentId,
+            to: worker.agentId,
+            action: delegateAction,
+            delivered: delRes.delivered,
+            outcome: delRes.outcome,
+            reason: delRes.reason,
+          });
 
-        if (subtask.assignedRole === "researcher") {
-          // Dynamically search & fetch multiple independent sites via 5-layer WebGuard
-          const multiReport = await searchAndVerifyMultipleSources(params.goal, { maxSources: 3 });
-          if (multiReport.acceptedSources.length > 0) {
-            liveResearchContext = multiReport.crossCheckContext;
-            verifiedSources = multiReport.acceptedSources.map((s) => ({
-              url: s.url,
-              domainTier: s.domainTier,
-            }));
-          }
-          const analyst = this.pickAgent("analyst", tenantId);
-          if (analyst) {
+          if (subtask.assignedRole === "researcher") {
+            const multiReport = await searchAndVerifyMultipleSources(params.goal, { maxSources: 3 });
+            if (multiReport.acceptedSources.length > 0) {
+              liveResearchContext = multiReport.crossCheckContext;
+              verifiedSources = multiReport.acceptedSources.map((s) => ({
+                url: s.url,
+                domainTier: s.domainTier,
+              }));
+            }
             const res = await worker.sendToPeer({
               receiverId: analyst.agentId,
               action: "submit_research",
@@ -221,44 +212,51 @@ export class SecureTaskEngine {
             });
             return { workerId: analyst.agentId, summary: res.payload?.content ?? "" };
           }
-        }
 
-        if (subtask.assignedRole === "coder") {
-          const res = await worker.sendToPeer({
-            receiverId: verifier.agentId,
-            action: "submit_patch",
-            content: `[${subtask.title}] Proposed clean patch for "${params.goal}" (no shell execution).`,
-            taskId,
-            confidentialSecret: verifier.getRegistration().encryptionPublicKeyPem
-              ? {
-                  plaintext: `CONFIDENTIAL_DIFF(${taskId}): parameterized SQL query fix`,
-                  receiverEncryptionPublicKeyPem: verifier.getRegistration().encryptionPublicKeyPem!,
-                }
-              : undefined,
-          });
-          pushStep({
-            stage: 1,
-            from: worker.agentId,
-            to: verifier.agentId,
-            action: "submit_patch",
-            delivered: res.delivered,
-            outcome: res.outcome,
-            reason: res.reason,
-            hasConfidentialE2ee: Boolean(res.payload?.confidentialBlob),
-          });
-          return { workerId: worker.agentId, summary: res.payload?.content ?? "" };
-        }
+          if (subtask.assignedRole === "coder") {
+            const res = await worker.sendToPeer({
+              receiverId: verifier.agentId,
+              action: "submit_patch",
+              content: `[${subtask.title}] Proposed clean patch for "${params.goal}" (no shell execution).`,
+              taskId,
+              confidentialSecret: verifier.getRegistration().encryptionPublicKeyPem
+                ? {
+                    plaintext: `CONFIDENTIAL_DIFF(${taskId}): parameterized SQL query fix`,
+                    receiverEncryptionPublicKeyPem: verifier.getRegistration().encryptionPublicKeyPem!,
+                  }
+                : undefined,
+            });
+            pushStep({
+              stage: 1,
+              from: worker.agentId,
+              to: verifier.agentId,
+              action: "submit_patch",
+              delivered: res.delivered,
+              outcome: res.outcome,
+              reason: res.reason,
+              hasConfidentialE2ee: Boolean(res.payload?.confidentialBlob),
+            });
+            return { workerId: worker.agentId, summary: res.payload?.content ?? "" };
+          }
 
-        return null;
-      }),
-    );
+          return null;
+        }),
+      );
 
-    // ── Stage 1B: Analyst -> Verifier (strictly AFTER Researcher delivers findings) ──
-    const analystOutputs = await Promise.all(
-      (analystSubtasks.length > 0 ? analystSubtasks : [{ id: "auto-analyst", title: "Risk & Fact Check", assignedRole: "analyst" as const, prompt: params.goal, requiresVerification: true }]).map(
-        async (subtask) => {
-          const analyst = this.pickAgent("analyst", tenantId);
-          if (!analyst) return null;
+      // ── Stage 1B: Analyst -> Verifier (strictly AFTER Researcher delivers findings) ──
+      const analystOutputs = await Promise.all(
+        (analystSubtasks.length > 0
+          ? analystSubtasks
+          : [
+              {
+                id: "auto-analyst",
+                title: "Risk & Fact Check",
+                assignedRole: "analyst" as const,
+                prompt: params.goal,
+                requiresVerification: true,
+              },
+            ]
+        ).map(async (subtask) => {
           const res = await analyst.sendToPeer({
             receiverId: verifier.agentId,
             action: "request_verification",
@@ -277,103 +275,110 @@ export class SecureTaskEngine {
             reason: res.reason,
           });
           return { workerId: analyst.agentId, summary: res.payload?.content ?? "" };
-        },
-      ),
-    );
-    const parallelOutputs = [...workerOutputs, ...analystOutputs];
+        }),
+      );
+      const parallelOutputs = [...workerOutputs, ...analystOutputs];
 
-    // ── Stage 2: Maker-Checker Fan-In (Verifier -> Coordinator) ──
-    const verdictRes = await verifier.sendToPeer({
-      receiverId: coordinator.agentId,
-      action: "approve_report",
-      content: `All ${parallelOutputs.filter(Boolean).length} parallel branches verified cleanly for task ${taskId}.`,
-      taskId,
-    });
-    pushStep({
-      stage: 2,
-      from: verifier.agentId,
-      to: coordinator.agentId,
-      action: "approve_report",
-      delivered: verdictRes.delivered,
-      outcome: verdictRes.outcome,
-      reason: verdictRes.reason,
-    });
-
-    // ── Stage 3: Privileged Sandbox Execution (ReBAC + JIT Token + Field E2EE + HITL) ──
-    let completed = verdictRes.delivered;
-    if (plan.requiresDeployment && verdictRes.delivered) {
-      this.broker.taskGraph.grantTaskEdge({
+      // ── Stage 2: Maker-Checker Fan-In (Verifier -> Coordinator) ──
+      const verdictRes = await verifier.sendToPeer({
+        receiverId: coordinator.agentId,
+        action: "approve_report",
+        content: `All ${parallelOutputs.filter(Boolean).length} parallel branches verified cleanly for task ${taskId}.`,
         taskId,
-        fromAgentId: coordinator.agentId,
-        toAgentId: sandboxExec.agentId,
-        action: "deploy_release",
       });
-      const jitToken = this.broker.capabilityAuthority.issueToken({
-        issuerId: planner.agentId,
-        subjectAgentId: coordinator.agentId,
-        targetAgentId: sandboxExec.agentId,
-        action: "deploy_release",
-        taskId,
-        tenantId,
-      });
-
-      const deployRes = await coordinator.sendToPeer({
-        receiverId: sandboxExec.agentId,
-        action: "deploy_release",
-        content: plan.deploymentSummary ?? `Deploy verified release for "${params.goal}"`,
-        sensitivity: "confidential",
-        taskId,
-        capabilityToken: jitToken,
-        confidentialSecret: sandboxExec.getRegistration().encryptionPublicKeyPem
-          ? {
-              plaintext: `SIGNED_RELEASE_MANIFEST(${taskId}): sha256=e3b0c44298fc1c149afbf4c8996fb924`,
-              receiverEncryptionPublicKeyPem: sandboxExec.getRegistration().encryptionPublicKeyPem!,
-            }
-          : undefined,
-      });
-
-      // Immediately revoke ephemeral ReBAC edge after execution attempt
-      this.broker.taskGraph.revokeTask(taskId);
-
       pushStep({
-        stage: 3,
-        from: coordinator.agentId,
-        to: sandboxExec.agentId,
-        action: "deploy_release",
-        delivered: deployRes.delivered,
-        outcome: deployRes.outcome,
-        reason: deployRes.reason,
-        hasConfidentialE2ee: Boolean(deployRes.payload?.confidentialBlob),
+        stage: 2,
+        from: verifier.agentId,
+        to: coordinator.agentId,
+        action: "approve_report",
+        delivered: verdictRes.delivered,
+        outcome: verdictRes.outcome,
+        reason: verdictRes.reason,
       });
-      completed = deployRes.delivered;
+
+      // ── Stage 3: Privileged Sandbox Execution (spawned ONLY if deployment required!) ──
+      let completed = verdictRes.delivered;
+      if (plan.requiresDeployment && verdictRes.delivered) {
+        const sandboxExec = spawnForTask("sandbox_executor");
+
+        this.broker.taskGraph.grantTaskEdge({
+          taskId,
+          fromAgentId: coordinator.agentId,
+          toAgentId: sandboxExec.agentId,
+          action: "deploy_release",
+        });
+        const jitToken = this.broker.capabilityAuthority.issueToken({
+          issuerId: planner.agentId,
+          subjectAgentId: coordinator.agentId,
+          targetAgentId: sandboxExec.agentId,
+          action: "deploy_release",
+          taskId,
+          tenantId,
+        });
+
+        const deployRes = await coordinator.sendToPeer({
+          receiverId: sandboxExec.agentId,
+          action: "deploy_release",
+          content: plan.deploymentSummary ?? `Deploy verified release for "${params.goal}"`,
+          sensitivity: "confidential",
+          taskId,
+          capabilityToken: jitToken,
+          confidentialSecret: sandboxExec.getRegistration().encryptionPublicKeyPem
+            ? {
+                plaintext: `SIGNED_RELEASE_MANIFEST(${taskId}): sha256=e3b0c44298fc1c149afbf4c8996fb924`,
+                receiverEncryptionPublicKeyPem: sandboxExec.getRegistration().encryptionPublicKeyPem!,
+              }
+            : undefined,
+        });
+
+        pushStep({
+          stage: 3,
+          from: coordinator.agentId,
+          to: sandboxExec.agentId,
+          action: "deploy_release",
+          delivered: deployRes.delivered,
+          outcome: deployRes.outcome,
+          reason: deployRes.reason,
+          hasConfidentialE2ee: Boolean(deployRes.payload?.confidentialBlob),
+        });
+        completed = deployRes.delivered;
+      }
+
+      const stepSummaries = steps.map(
+        (s) => `[Stage ${s.stage}] ${s.from} -> ${s.to} (${s.action}): ${s.outcome}`,
+      );
+      const finalResponse = this.llm.generateFinalResponse
+        ? await this.llm.generateFinalResponse({
+            goal: params.goal,
+            plan,
+            completed,
+            stepSummaries,
+            liveResearchContext,
+          })
+        : completed
+          ? `Görev tamamlandı: ${params.goal}`
+          : `Görev durduruldu: ${params.goal}`;
+
+      // Destroy all ephemeral task agents & revoke one-time keys immediately
+      const destroyedCount = this.fleet.teardownTaskAgents(taskId);
+
+      return {
+        taskId,
+        goal: params.goal,
+        tenantId,
+        llmProvider: this.llm.providerName,
+        plan,
+        steps,
+        finalResponse,
+        verifiedSources,
+        ephemeralAgentsSpawned: spawnedCount,
+        ephemeralAgentsDestroyed: destroyedCount,
+        durationMs: Math.max(1, Math.round(performance.now() - start)),
+        completed,
+      };
+    } catch (err) {
+      this.fleet.teardownTaskAgents(taskId);
+      throw err;
     }
-
-    const stepSummaries = steps.map(
-      (s) => `[Stage ${s.stage}] ${s.from} -> ${s.to} (${s.action}): ${s.outcome}`,
-    );
-    const finalResponse = this.llm.generateFinalResponse
-      ? await this.llm.generateFinalResponse({
-          goal: params.goal,
-          plan,
-          completed,
-          stepSummaries,
-          liveResearchContext,
-        })
-      : completed
-        ? `Görev tamamlandı: ${params.goal}`
-        : `Görev durduruldu: ${params.goal}`;
-
-    return {
-      taskId,
-      goal: params.goal,
-      tenantId,
-      llmProvider: this.llm.providerName,
-      plan,
-      steps,
-      finalResponse,
-      verifiedSources,
-      durationMs: Math.max(1, Math.round(performance.now() - start)),
-      completed,
-    };
   }
 }

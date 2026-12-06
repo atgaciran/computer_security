@@ -37,10 +37,110 @@ export class AgentFleetManager {
   readonly agents: Map<string, AutonomousAgent> = new Map();
   private readonly byRole: Map<AgentRole, AutonomousAgent[]> = new Map();
   private readonly tenants: Set<string> = new Set();
+  /** Tracks ephemeral agents grouped by taskId for automatic teardown */
+  private readonly ephemeralByTask: Map<string, string[]> = new Map();
+  private ephemeralSeq = 0;
+  readonly maxConcurrentSubagents: number;
+  readonly maxSpawnDepth: number;
 
-  constructor(broker: InterAgentSecurityBroker, llm: LlmAdapter) {
+  constructor(
+    broker: InterAgentSecurityBroker,
+    llm: LlmAdapter,
+    options: { maxConcurrentSubagents?: number; maxSpawnDepth?: number } = {},
+  ) {
     this.broker = broker;
     this.llm = llm;
+    this.maxConcurrentSubagents =
+      options.maxConcurrentSubagents ?? Number(process.env.MAX_CONCURRENT_SUBAGENTS ?? 16);
+    this.maxSpawnDepth = options.maxSpawnDepth ?? Number(process.env.MAX_SPAWN_DEPTH ?? 1);
+  }
+
+  /**
+   * Dynamically spawns a single ephemeral agent on demand for a specific task.
+   * Enforces fork-bomb guardrails: `maxSpawnDepth` and `maxConcurrentSubagents`.
+   */
+  spawnEphemeralAgent(params: {
+    role: AgentRole;
+    tenantId: string;
+    taskId: string;
+    depth?: number;
+  }): AutonomousAgent {
+    const depth = params.depth ?? 1;
+    if (depth > this.maxSpawnDepth) {
+      throw new Error(
+        `Spawn depth guardrail triggered: depth ${depth} exceeds maxSpawnDepth (${this.maxSpawnDepth}). Subagents cannot recursively spawn subagents.`,
+      );
+    }
+
+    let activeEphemeralCount = 0;
+    for (const ids of this.ephemeralByTask.values()) {
+      activeEphemeralCount += ids.length;
+    }
+    if (activeEphemeralCount >= this.maxConcurrentSubagents) {
+      throw new Error(
+        `Concurrency guardrail triggered: active ephemeral agents (${activeEphemeralCount}) reached maxConcurrentSubagents (${this.maxConcurrentSubagents}).`,
+      );
+    }
+
+    this.ephemeralSeq++;
+    const shortSeq = String(this.ephemeralSeq).padStart(2, "0");
+    const agentId = `${params.role}-${params.taskId.slice(-4)}-${shortSeq}`;
+    const blueprint = AGENT_BLUEPRINTS[params.role];
+
+    const agent = new AutonomousAgent({
+      agentId,
+      blueprint,
+      broker: this.broker,
+      llm: this.llm,
+      tenantId: params.tenantId,
+      department: params.tenantId.replace("tenant-", ""),
+      allowedTenants: [params.tenantId],
+    });
+
+    this.agents.set(agentId, agent);
+    const list = this.byRole.get(params.role) ?? [];
+    list.push(agent);
+    this.byRole.set(params.role, list);
+    this.tenants.add(params.tenantId);
+
+    const taskList = this.ephemeralByTask.get(params.taskId) ?? [];
+    taskList.push(agentId);
+    this.ephemeralByTask.set(params.taskId, taskList);
+
+    return agent;
+  }
+
+  /**
+   * Immediately destroys all ephemeral agents created for a task:
+   * revokes broker registrations, clears one-time keys, and revokes ReBAC task edges.
+   */
+  teardownTaskAgents(taskId: string): number {
+    const ids = this.ephemeralByTask.get(taskId) ?? [];
+    for (const agentId of ids) {
+      const agent = this.agents.get(agentId);
+      if (agent) {
+        const list = this.byRole.get(agent.blueprint.role);
+        if (list) {
+          this.byRole.set(
+            agent.blueprint.role,
+            list.filter((a) => a.agentId !== agentId),
+          );
+        }
+        this.agents.delete(agentId);
+      }
+      this.broker.unregisterAgent(agentId);
+    }
+    this.ephemeralByTask.delete(taskId);
+    this.broker.taskGraph.revokeTask(taskId);
+    return ids.length;
+  }
+
+  getActiveEphemeralCount(): number {
+    let total = 0;
+    for (const ids of this.ephemeralByTask.values()) {
+      total += ids.length;
+    }
+    return total;
   }
 
   /**

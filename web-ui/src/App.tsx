@@ -85,7 +85,8 @@ const ROLE_LABELS: Array<{ role: string; label: string }> = [
 ];
 
 function extractRole(agentId: string): string {
-  return agentId.replace(/-\d+$/, "");
+  // Matches both static IDs ("researcher-001") and ephemeral IDs ("researcher-a1b2-04")
+  return agentId.replace(/-[0-9a-f]{4}-\d+$/, "").replace(/-\d+$/, "");
 }
 
 function nowTime(): string {

@@ -514,4 +514,42 @@ describe("Inter-Agent Information Security Layer", () => {
     assert.match(clean.sanitizedText ?? "", /\[REDACTED:EMAIL\]/);
     assert.match(clean.wrappedForLlm ?? "", /<<<EXTERNAL_WEB_DATA id="[0-9a-f]{16}"/);
   });
+
+  it("spawns ephemeral subagents on demand, enforces fork-bomb guardrails, and tears down all keys after completion", async () => {
+    const policy = new PolicyEngine(DEFAULT_FLEET_POLICY_RULES);
+    const ledger = new AuditLedger(auditPath);
+    const hitlGate = new HitlGate(2_000);
+    hitlGate.on("hitl-requested", (req) => hitlGate.resolveApproval(req.requestId, true, "admin"));
+
+    const broker = new InterAgentSecurityBroker({ policyEngine: policy, auditLedger: ledger, hitlGate });
+    const llm = new RuleBasedMockLlmAdapter();
+    const fleet = new AgentFleetManager(broker, llm, {
+      maxConcurrentSubagents: 8,
+      maxSpawnDepth: 1,
+    });
+
+    // Starts with ZERO pre-spawned idle agents
+    assert.equal(broker.getAgentCount(), 0);
+    assert.equal(fleet.getActiveEphemeralCount(), 0);
+
+    // Fork-bomb depth guardrail: depth 2 must throw
+    assert.throws(
+      () => fleet.spawnEphemeralAgent({ role: "researcher", tenantId: "tenant-engineering", taskId: "t-bomb", depth: 2 }),
+      /Spawn depth guardrail triggered/,
+    );
+
+    // Run a real DAG task from 0 pre-spawned agents
+    const engine = new SecureTaskEngine({ broker, fleet, llm });
+    const report = await engine.executeGoal({
+      goal: "Audit auth module, patch SQL injection, and deploy release",
+    });
+
+    assert.equal(report.completed, true);
+    assert.ok(report.ephemeralAgentsSpawned >= 6);
+    assert.equal(report.ephemeralAgentsDestroyed, report.ephemeralAgentsSpawned);
+
+    // After teardown: ZERO lingering agents or keys left in broker!
+    assert.equal(broker.getAgentCount(), 0);
+    assert.equal(fleet.getActiveEphemeralCount(), 0);
+  });
 });

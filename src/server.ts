@@ -39,21 +39,19 @@ const broker = new InterAgentSecurityBroker({
 });
 
 const llm = createLlmAdapterFromEnv();
-const fleet = new AgentFleetManager(broker, llm);
+const fleet = new AgentFleetManager(broker, llm, {
+  maxConcurrentSubagents: Number(process.env.MAX_CONCURRENT_SUBAGENTS ?? 16),
+  maxSpawnDepth: Number(process.env.MAX_SPAWN_DEPTH ?? 1),
+});
 
+// Zero idle pre-spawned task agents!
+// Only 5 minimal fixture agents are kept for the interactive Security Test buttons;
+// all real tasks dynamically spawn & destroy ephemeral agents on demand.
 fleet.spawnFleet({
-  planner: 3,
-  router: 3,
-  coordinator: 3,
-  researcher: 6,
-  coder: 3,
-  sandbox_executor: 3,
-  tool_broker: 3,
-  analyst: 3,
-  verifier: 3,
-  memory_custodian: 3,
-  dlp_auditor: 3,
-  watchdog: 3,
+  coordinator: 1,
+  researcher: 1,
+  analyst: 2,
+  sandbox_executor: 1,
 });
 
 const taskEngine = new SecureTaskEngine({ broker, fleet, llm });
@@ -391,6 +389,6 @@ const server = createServer(async (req, res) => {
 server.listen(PORT, () => {
   console.log(`🛡️  Inter-Agent Zero-Trust HITL API running at http://localhost:${PORT}`);
   console.log(`🧠 Active LLM Provider: ${llm.providerName}`);
-  console.log(`🤖 Active Fleet: ${fleet.agents.size} agents across 12 roles & 3 tenants`);
+  console.log(`⚡ Subagent Mode: Dynamic Ephemeral On-Demand (maxDepth=${fleet.maxSpawnDepth}, maxConcurrent=${fleet.maxConcurrentSubagents})`);
   console.log(`📜 Audit Ledger: ${AUDIT_PATH}`);
 });
