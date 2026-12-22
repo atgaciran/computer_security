@@ -392,8 +392,12 @@ export default function App() {
   }
 
   function outcomeBadgeClass(outcome: string): string {
-    if (outcome === "delivered" || outcome === "hitl_approved") return "badge badge-ok";
-    if (outcome === "delivered_redacted") return "badge badge-warn";
+    if (outcome === "delivered" || outcome === "hitl_approved" || outcome === "pipeline_allowed") {
+      return "badge badge-ok";
+    }
+    if (outcome === "delivered_redacted" || outcome === "pipeline_redacted") {
+      return "badge badge-warn";
+    }
     return "badge badge-danger";
   }
 
