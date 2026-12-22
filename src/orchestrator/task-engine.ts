@@ -7,14 +7,33 @@
  *    (each with fresh one-time Ed25519 + X25519 keys & isolated context)
  *  - Enforces fork-bomb guardrails (maxSpawnDepth, maxConcurrentSubagents)
  *  - Automatically destroys all ephemeral identities & revokes ReBAC task edges on completion
+ *
+ * Central Security Middleware integration (fail-closed):
+ *  - Ingress guard runs BEFORE any LLM call or agent spawn
+ *  - LLM plans are schema-validated (no invented roles / silent deployment escalation)
+ *  - Tool calls are authorized per role, tool results are inspected before reaching an LLM
+ *  - ANY blocked hop taints the task → DAG aborts, verifier can never approve tainted work
+ *  - Verifier approval is based on broker-issued delivery evidence, not textual claims
+ *  - Egress guard redacts secrets / blocks system-prompt leakage in the final answer
  */
 
 import { randomUUID } from "node:crypto";
 import type { AgentFleetManager } from "../agents/fleet-manager.ts";
+import type { AutonomousAgent } from "../agents/agent-runtime.ts";
 import type { LlmAdapter, TaskPlan } from "../llm/adapter.ts";
+import {
+  createDefaultSecurityPipeline,
+  validateTaskPlan,
+  type SecurityPipeline,
+} from "../middleware/security-pipeline.ts";
+import {
+  SecurityAbortError,
+  TaskSecurityContext,
+  type SecurityViolation,
+} from "../middleware/task-security-context.ts";
 import type { InterAgentSecurityBroker } from "../security-broker.ts";
 import { searchAndVerifyMultipleSources } from "../tools/web-guard.ts";
-import type { AuditOutcome } from "../types.ts";
+import type { AuditOutcome, BrokerDeliveryResult, SensitivityLevel } from "../types.ts";
 
 export interface StageStepRecord {
   stage: number;
@@ -25,6 +44,14 @@ export interface StageStepRecord {
   outcome: AuditOutcome;
   reason: string;
   hasConfidentialE2ee?: boolean;
+}
+
+export interface TaskSecuritySummary {
+  aborted: boolean;
+  abortStage?: string;
+  violations: SecurityViolation[];
+  discardedToolData: string[];
+  middlewares: string[];
 }
 
 export interface TaskExecutionReport {
@@ -43,21 +70,37 @@ export interface TaskExecutionReport {
   ephemeralAgentsDestroyed: number;
   durationMs: number;
   completed: boolean;
+  security: TaskSecuritySummary;
 }
+
+type ResearchFn = typeof searchAndVerifyMultipleSources;
 
 export class SecureTaskEngine {
   private readonly broker: InterAgentSecurityBroker;
   private readonly fleet: AgentFleetManager;
   private readonly llm: LlmAdapter;
+  readonly pipeline: SecurityPipeline;
+  private readonly research: ResearchFn;
 
   constructor(params: {
     broker: InterAgentSecurityBroker;
     fleet: AgentFleetManager;
     llm: LlmAdapter;
+    pipeline?: SecurityPipeline;
+    /** Injectable research tool (tests use an offline stub) */
+    research?: ResearchFn;
   }) {
     this.broker = params.broker;
     this.fleet = params.fleet;
     this.llm = params.llm;
+    this.research = params.research ?? searchAndVerifyMultipleSources;
+    this.pipeline =
+      params.pipeline ??
+      createDefaultSecurityPipeline({
+        auditLedger: params.broker.getAuditLedger(),
+        quarantineManager: params.broker.quarantineManager,
+        llm: params.llm,
+      });
   }
 
   /**
@@ -84,7 +127,10 @@ export class SecureTaskEngine {
     const taskId = `dag-${randomUUID().slice(0, 8)}`;
     const tenantId = params.tenantId ?? SecureTaskEngine.classifyTenantForGoal(params.goal);
     const steps: StageStepRecord[] = [];
+    const ctx = new TaskSecurityContext({ taskId, tenantId });
     let spawnedCount = 0;
+    let plan: TaskPlan = { goal: params.goal, parallelSubtasks: [], requiresDeployment: false };
+    let verifiedSources: Array<{ url: string; domainTier: string }> = [];
 
     const pushStep = (step: StageStepRecord) => {
       steps.push(step);
@@ -96,211 +142,282 @@ export class SecureTaskEngine {
       return this.fleet.spawnEphemeralAgent({ role, tenantId, taskId, depth: 1 });
     };
 
+    /** Broker hop + task-level taint: any non-delivery aborts the DAG (fail-closed). */
+    const hop = async (h: {
+      stage: number;
+      from: AutonomousAgent;
+      to: AutonomousAgent;
+      action: string;
+      content: string;
+      sensitivity?: SensitivityLevel;
+      capabilityToken?: string;
+      confidentialSecret?: { plaintext: string; receiverEncryptionPublicKeyPem: string };
+    }): Promise<BrokerDeliveryResult> => {
+      ctx.assertClean(`stage-${h.stage}:${h.action}`);
+      const res = await h.from.sendToPeer({
+        receiverId: h.to.agentId,
+        action: h.action,
+        content: h.content,
+        sensitivity: h.sensitivity,
+        taskId,
+        capabilityToken: h.capabilityToken,
+        confidentialSecret: h.confidentialSecret,
+      });
+      pushStep({
+        stage: h.stage,
+        from: h.from.agentId,
+        to: h.to.agentId,
+        action: h.action,
+        delivered: res.delivered,
+        outcome: res.outcome,
+        reason: res.reason,
+        hasConfidentialE2ee: h.confidentialSecret ? Boolean(res.payload?.confidentialBlob) : undefined,
+      });
+      if (!res.delivered) {
+        ctx.abort({
+          stage: `stage-${h.stage}:${h.action}`,
+          source: h.from.agentId,
+          outcome: res.outcome,
+          reason: res.reason,
+          findings: res.inspection?.injectionFindings,
+        });
+      }
+      ctx.recordDelivery({ messageId: res.messageId, from: h.from.agentId, to: h.to.agentId, action: h.action });
+      return res;
+    };
+
+    const buildReport = (
+      finalResponse: string,
+      completed: boolean,
+      destroyed: number,
+      abortStage?: string,
+    ): TaskExecutionReport => ({
+      taskId,
+      goal: params.goal,
+      tenantId,
+      llmProvider: this.llm.providerName,
+      plan,
+      steps,
+      finalResponse,
+      verifiedSources,
+      ephemeralAgentsSpawned: spawnedCount,
+      ephemeralAgentsDestroyed: destroyed,
+      durationMs: Math.max(1, Math.round(performance.now() - start)),
+      completed,
+      security: {
+        aborted: Boolean(abortStage),
+        abortStage,
+        violations: ctx.getViolations(),
+        discardedToolData: ctx.getDiscardedToolData(),
+        middlewares: this.pipeline.listMiddlewares(),
+      },
+    });
+
     try {
+      // ── Ingress Guard: BEFORE any LLM call or agent spawn ──
+      const ingress = await this.pipeline.run({
+        kind: "ingress",
+        actor: { id: "user", role: "user" },
+        target: "task-engine",
+        content: params.goal,
+        taskCtx: ctx,
+      });
+      pushStep({
+        stage: 0,
+        from: "user",
+        to: "ingress-guard",
+        action: "submit_goal",
+        delivered: ingress.allowed,
+        outcome: ingress.outcome,
+        reason: ingress.allowed
+          ? ingress.reason
+          : `${ingress.reason} [${ingress.findings.join(", ")}]`,
+      });
+      if (!ingress.allowed) {
+        throw new SecurityAbortError(ctx.getViolations()[0]!);
+      }
+      const goal = ingress.content; // DLP-redacted goal is the only version used downstream
+
       // ── Stage 0: Dynamically spawn orchestration chain on demand ──
       const planner = spawnForTask("planner");
       const router = spawnForTask("router");
       const coordinator = spawnForTask("coordinator");
 
-      const plan: TaskPlan = this.llm.decomposeTask
-        ? await this.llm.decomposeTask(params.goal)
+      // ── LLM Plan (untrusted output → schema guard + content inspection) ──
+      const rawPlan: unknown = this.llm.decomposeTask
+        ? await this.llm.decomposeTask(goal)
         : {
-            goal: params.goal,
+            goal,
             parallelSubtasks: [
-              {
-                id: "s1",
-                title: "Research",
-                assignedRole: "researcher",
-                prompt: params.goal,
-                requiresVerification: true,
-              },
+              { id: "s1", title: "Research", assignedRole: "researcher", prompt: goal, requiresVerification: true },
             ],
             requiresDeployment: false,
           };
-
-      const routeRes = await planner.sendToPeer({
-        receiverId: router.agentId,
-        action: "route_task",
-        content: `Task plan (${taskId}) with ${plan.parallelSubtasks.length} subtasks for: ${params.goal}`,
-        taskId,
+      const planCheck = validateTaskPlan(rawPlan, goal);
+      if (!planCheck.ok) {
+        throw new SecurityAbortError(
+          ctx.markViolation({
+            stage: "llm_plan",
+            source: planner.agentId,
+            outcome: "blocked_plan_schema",
+            reason: planCheck.reason,
+          }),
+        );
+      }
+      plan = planCheck.plan;
+      const planOutput = await this.pipeline.run({
+        kind: "llm_output",
+        actor: { id: planner.agentId, role: "planner" },
+        target: "task-plan",
+        content: plan.parallelSubtasks.map((s) => `${s.title}: ${s.prompt}`).join("\n"),
+        taskCtx: ctx,
       });
-      pushStep({
+      if (!planOutput.allowed) {
+        throw new SecurityAbortError(ctx.getViolations().at(-1)!);
+      }
+
+      await hop({
         stage: 0,
-        from: planner.agentId,
-        to: router.agentId,
+        from: planner,
+        to: router,
         action: "route_task",
-        delivered: routeRes.delivered,
-        outcome: routeRes.outcome,
-        reason: routeRes.reason,
+        content: `Task plan (${taskId}) with ${plan.parallelSubtasks.length} subtasks for: ${goal}`,
       });
-
-      const dispatchRes = await router.sendToPeer({
-        receiverId: coordinator.agentId,
+      await hop({
+        stage: 0,
+        from: router,
+        to: coordinator,
         action: "dispatch_task",
         content: `Dispatching task ${taskId} to tenant "${tenantId}" coordinator.`,
-        taskId,
-      });
-      pushStep({
-        stage: 0,
-        from: router.agentId,
-        to: coordinator.agentId,
-        action: "dispatch_task",
-        delivered: dispatchRes.delivered,
-        outcome: dispatchRes.outcome,
-        reason: dispatchRes.reason,
       });
 
       const verifier = spawnForTask("verifier");
       const analyst = spawnForTask("analyst");
 
-      // ── Stage 1A: Dynamic Parallel Fan-Out (exact N ephemeral workers needed!) ──
+      // ── Stage 1A: Dynamic Parallel Fan-Out ──
       const primaryWorkers = plan.parallelSubtasks.filter(
         (s) => s.assignedRole === "researcher" || s.assignedRole === "coder",
       );
       const analystSubtasks = plan.parallelSubtasks.filter((s) => s.assignedRole === "analyst");
       let liveResearchContext: string | undefined;
-      let verifiedSources: Array<{ url: string; domainTier: string }> = [];
 
-      const workerOutputs = await Promise.all(
+      const settled = await Promise.allSettled(
         primaryWorkers.map(async (subtask) => {
           const worker = spawnForTask(subtask.assignedRole);
-
-          const delegateAction =
-            subtask.assignedRole === "researcher" ? "delegate_research" : "delegate_code";
-          const delRes = await coordinator.sendToPeer({
-            receiverId: worker.agentId,
-            action: delegateAction,
-            content: subtask.prompt,
-            taskId,
-          });
-          pushStep({
-            stage: 1,
-            from: coordinator.agentId,
-            to: worker.agentId,
-            action: delegateAction,
-            delivered: delRes.delivered,
-            outcome: delRes.outcome,
-            reason: delRes.reason,
-          });
+          const delegateAction = subtask.assignedRole === "researcher" ? "delegate_research" : "delegate_code";
+          await hop({ stage: 1, from: coordinator, to: worker, action: delegateAction, content: subtask.prompt });
 
           if (subtask.assignedRole === "researcher") {
-            const multiReport = await searchAndVerifyMultipleSources(params.goal, { maxSources: 3 });
-            if (multiReport.acceptedSources.length > 0) {
-              liveResearchContext = multiReport.crossCheckContext;
-              verifiedSources = multiReport.acceptedSources.map((s) => ({
-                url: s.url,
-                domainTier: s.domainTier,
-              }));
+            // Tool authorization (role-based) before touching the network
+            const toolCall = await this.pipeline.run({
+              kind: "tool_call",
+              actor: { id: worker.agentId, role: "researcher" },
+              target: "web",
+              content: goal,
+              tool: { name: "web_search", args: { query: goal.slice(0, 200), maxSources: 3 } },
+              taskCtx: ctx,
+            });
+            if (!toolCall.allowed) {
+              throw new SecurityAbortError(ctx.getViolations().at(-1)!);
             }
-            const res = await worker.sendToPeer({
-              receiverId: analyst.agentId,
+
+            const multiReport = await this.research(goal, { maxSources: 3 });
+            let acceptedUrls: string[] = [];
+            if (multiReport.acceptedSources.length > 0) {
+              // Tool result is untrusted: inspect before it can reach any LLM prompt
+              const toolResult = await this.pipeline.run({
+                kind: "tool_result",
+                actor: { id: worker.agentId, role: "researcher" },
+                target: "web_search",
+                content: multiReport.crossCheckContext,
+                taskCtx: undefined, // a poisoned web page must not taint the user's task …
+              });
+              if (toolResult.allowed) {
+                liveResearchContext = toolResult.content;
+                verifiedSources = multiReport.acceptedSources.map((s) => ({ url: s.url, domainTier: s.domainTier }));
+                acceptedUrls = multiReport.acceptedSources.map((s) => s.url);
+              } else {
+                // … but its content is discarded and never shown to an LLM.
+                ctx.recordDiscardedToolData(
+                  `Web research discarded (${toolResult.outcome}): ${toolResult.findings.join(", ")}`,
+                );
+              }
+            }
+
+            await hop({
+              stage: 1,
+              from: worker,
+              to: analyst,
               action: "submit_research",
               content:
-                multiReport.acceptedSources.length > 0
-                  ? `[${subtask.title}] Cross-source WebGuard research (${multiReport.acceptedSources.length} clean sources, ${multiReport.rejectedSources.length} rejected): ${multiReport.acceptedSources.map((s) => s.url).join(", ")}`
-                  : `[${subtask.title}] Research summary for "${params.goal}".`,
-              taskId,
+                acceptedUrls.length > 0
+                  ? `[${subtask.title}] Cross-source WebGuard research (${acceptedUrls.length} clean sources, ${multiReport.rejectedSources.length} rejected): ${acceptedUrls.join(", ")}`
+                  : `[${subtask.title}] Research summary for the assigned subtask (no clean live sources).`,
             });
-            pushStep({
-              stage: 1,
-              from: worker.agentId,
-              to: analyst.agentId,
-              action: "submit_research",
-              delivered: res.delivered,
-              outcome: res.outcome,
-              reason: res.reason,
-            });
-            return { workerId: analyst.agentId, summary: res.payload?.content ?? "" };
+            return;
           }
 
-          if (subtask.assignedRole === "coder") {
-            const res = await worker.sendToPeer({
-              receiverId: verifier.agentId,
-              action: "submit_patch",
-              content: `[${subtask.title}] Proposed clean patch for "${params.goal}" (no shell execution).`,
-              taskId,
-              confidentialSecret: verifier.getRegistration().encryptionPublicKeyPem
-                ? {
-                    plaintext: `CONFIDENTIAL_DIFF(${taskId}): parameterized SQL query fix`,
-                    receiverEncryptionPublicKeyPem: verifier.getRegistration().encryptionPublicKeyPem!,
-                  }
-                : undefined,
-            });
-            pushStep({
-              stage: 1,
-              from: worker.agentId,
-              to: verifier.agentId,
-              action: "submit_patch",
-              delivered: res.delivered,
-              outcome: res.outcome,
-              reason: res.reason,
-              hasConfidentialE2ee: Boolean(res.payload?.confidentialBlob),
-            });
-            return { workerId: worker.agentId, summary: res.payload?.content ?? "" };
-          }
-
-          return null;
-        }),
-      );
-
-      // ── Stage 1B: Analyst -> Verifier (strictly AFTER Researcher delivers findings) ──
-      const analystOutputs = await Promise.all(
-        (analystSubtasks.length > 0
-          ? analystSubtasks
-          : [
-              {
-                id: "auto-analyst",
-                title: "Risk & Fact Check",
-                assignedRole: "analyst" as const,
-                prompt: params.goal,
-                requiresVerification: true,
-              },
-            ]
-        ).map(async (subtask) => {
-          const res = await analyst.sendToPeer({
-            receiverId: verifier.agentId,
-            action: "request_verification",
-            content: liveResearchContext
-              ? `[${subtask.title}] Verified live data ready for critique: ${liveResearchContext.slice(0, 400)}`
-              : `[${subtask.title}] Risk & technical assessment for "${params.goal}".`,
-            taskId,
-          });
-          pushStep({
+          // coder
+          const verifierEncKey = verifier.getRegistration().encryptionPublicKeyPem;
+          await hop({
             stage: 1,
-            from: analyst.agentId,
-            to: verifier.agentId,
-            action: "request_verification",
-            delivered: res.delivered,
-            outcome: res.outcome,
-            reason: res.reason,
+            from: worker,
+            to: verifier,
+            action: "submit_patch",
+            content: `[${subtask.title}] Proposed clean patch for the assigned subtask (no shell execution).`,
+            confidentialSecret: verifierEncKey
+              ? {
+                  plaintext: `CONFIDENTIAL_DIFF(${taskId}): parameterized SQL query fix`,
+                  receiverEncryptionPublicKeyPem: verifierEncKey,
+                }
+              : undefined,
           });
-          return { workerId: analyst.agentId, summary: res.payload?.content ?? "" };
         }),
       );
-      const parallelOutputs = [...workerOutputs, ...analystOutputs];
+      const firstFailure = settled.find((r): r is PromiseRejectedResult => r.status === "rejected");
+      if (firstFailure) throw firstFailure.reason;
 
-      // ── Stage 2: Maker-Checker Fan-In (Verifier -> Coordinator) ──
-      const verdictRes = await verifier.sendToPeer({
-        receiverId: coordinator.agentId,
-        action: "approve_report",
-        content: `All ${parallelOutputs.filter(Boolean).length} parallel branches verified cleanly for task ${taskId}.`,
-        taskId,
-      });
-      pushStep({
+      // ── Stage 1B: Analyst → Verifier (strictly AFTER Stage 1A, only if task is clean) ──
+      const analystTasks =
+        analystSubtasks.length > 0
+          ? analystSubtasks
+          : [{ id: "auto-analyst", title: "Risk & Fact Check", assignedRole: "analyst" as const, prompt: goal, requiresVerification: true }];
+      for (const subtask of analystTasks) {
+        await hop({
+          stage: 1,
+          from: analyst,
+          to: verifier,
+          action: "request_verification",
+          content: liveResearchContext
+            ? `[${subtask.title}] Verified live data ready for critique: ${liveResearchContext.slice(0, 400)}`
+            : `[${subtask.title}] Risk & technical assessment for the assigned subtask.`,
+        });
+      }
+
+      // ── Stage 2: Maker-Checker Fan-In — approval derived from broker evidence ONLY ──
+      ctx.assertClean("stage-2:approve_report");
+      const evidence = ctx.getEvidence().filter((e) => e.to === verifier.agentId);
+      const expectedBranches = analystTasks.length + primaryWorkers.filter((s) => s.assignedRole === "coder").length;
+      if (evidence.length < expectedBranches) {
+        ctx.abort({
+          stage: "stage-2:approve_report",
+          source: verifier.agentId,
+          outcome: "blocked_taint",
+          reason: `Verifier evidence incomplete (${evidence.length}/${expectedBranches} broker-delivered branches).`,
+        });
+      }
+      const verdictRes = await hop({
         stage: 2,
-        from: verifier.agentId,
-        to: coordinator.agentId,
+        from: verifier,
+        to: coordinator,
         action: "approve_report",
-        delivered: verdictRes.delivered,
-        outcome: verdictRes.outcome,
-        reason: verdictRes.reason,
+        content: `Maker-Checker verdict for ${taskId}: ${evidence.length}/${expectedBranches} branches delivered by broker (evidence: ${evidence.map((e) => e.messageId.slice(0, 8)).join(", ")}).`,
       });
 
-      // ── Stage 3: Privileged Sandbox Execution (spawned ONLY if deployment required!) ──
+      // ── Stage 3: Privileged Sandbox Execution (only if deployment required) ──
       let completed = verdictRes.delivered;
       if (plan.requiresDeployment && verdictRes.delivered) {
         const sandboxExec = spawnForTask("sandbox_executor");
-
         this.broker.taskGraph.grantTaskEdge({
           taskId,
           fromAgentId: coordinator.agentId,
@@ -315,70 +432,77 @@ export class SecureTaskEngine {
           taskId,
           tenantId,
         });
-
-        const deployRes = await coordinator.sendToPeer({
-          receiverId: sandboxExec.agentId,
+        const execEncKey = sandboxExec.getRegistration().encryptionPublicKeyPem;
+        const deployRes = await hop({
+          stage: 3,
+          from: coordinator,
+          to: sandboxExec,
           action: "deploy_release",
-          content: plan.deploymentSummary ?? `Deploy verified release for "${params.goal}"`,
+          content: plan.deploymentSummary ?? `Deploy verified release for task ${taskId}`,
           sensitivity: "confidential",
-          taskId,
           capabilityToken: jitToken,
-          confidentialSecret: sandboxExec.getRegistration().encryptionPublicKeyPem
+          confidentialSecret: execEncKey
             ? {
                 plaintext: `SIGNED_RELEASE_MANIFEST(${taskId}): sha256=e3b0c44298fc1c149afbf4c8996fb924`,
-                receiverEncryptionPublicKeyPem: sandboxExec.getRegistration().encryptionPublicKeyPem!,
+                receiverEncryptionPublicKeyPem: execEncKey,
               }
             : undefined,
-        });
-
-        pushStep({
-          stage: 3,
-          from: coordinator.agentId,
-          to: sandboxExec.agentId,
-          action: "deploy_release",
-          delivered: deployRes.delivered,
-          outcome: deployRes.outcome,
-          reason: deployRes.reason,
-          hasConfidentialE2ee: Boolean(deployRes.payload?.confidentialBlob),
         });
         completed = deployRes.delivered;
       }
 
-      const stepSummaries = steps.map(
-        (s) => `[Stage ${s.stage}] ${s.from} -> ${s.to} (${s.action}): ${s.outcome}`,
-      );
-      const finalResponse = this.llm.generateFinalResponse
-        ? await this.llm.generateFinalResponse({
-            goal: params.goal,
-            plan,
-            completed,
-            stepSummaries,
-            liveResearchContext,
-          })
+      // ── Final response (LLM) → Egress Guard ──
+      const stepSummaries = steps.map((s) => `[Stage ${s.stage}] ${s.from} -> ${s.to} (${s.action}): ${s.outcome}`);
+      const rawFinal = this.llm.generateFinalResponse
+        ? await this.llm.generateFinalResponse({ goal, plan, completed, stepSummaries, liveResearchContext })
         : completed
-          ? `Görev tamamlandı: ${params.goal}`
-          : `Görev durduruldu: ${params.goal}`;
+          ? `Görev tamamlandı: ${goal}`
+          : `Görev durduruldu: ${goal}`;
+      const egress = await this.pipeline.run({
+        kind: "egress",
+        actor: { id: coordinator.agentId, role: "coordinator" },
+        target: "user",
+        content: rawFinal,
+        taskCtx: ctx,
+      });
+      const finalResponse = egress.allowed
+        ? egress.content
+        : "Yanıt, iç sistem bilgisi veya anahtar materyali içerdiği için çıkış güvenlik katmanı tarafından engellendi.";
 
-      // Destroy all ephemeral task agents & revoke one-time keys immediately
-      const destroyedCount = this.fleet.teardownTaskAgents(taskId);
-
-      return {
-        taskId,
-        goal: params.goal,
-        tenantId,
-        llmProvider: this.llm.providerName,
-        plan,
-        steps,
-        finalResponse,
-        verifiedSources,
-        ephemeralAgentsSpawned: spawnedCount,
-        ephemeralAgentsDestroyed: destroyedCount,
-        durationMs: Math.max(1, Math.round(performance.now() - start)),
-        completed,
-      };
+      const destroyed = this.fleet.teardownTaskAgents(taskId);
+      return buildReport(finalResponse, completed && egress.allowed, destroyed);
     } catch (err) {
-      this.fleet.teardownTaskAgents(taskId);
-      throw err;
+      const destroyed = this.fleet.teardownTaskAgents(taskId);
+      if (!(err instanceof SecurityAbortError)) throw err;
+
+      const v = err.violation;
+      await this.broker.getAuditLedger().record({
+        messageId: `${taskId}:abort`,
+        senderId: v.source,
+        receiverId: "task-engine",
+        action: "task_abort",
+        outcome: "task_aborted",
+        details: `Fail-closed abort at ${v.stage} (${v.outcome}): ${v.reason}`,
+      });
+      return buildReport(SecureTaskEngine.buildAbortMessage(v), false, destroyed, v.stage);
     }
+  }
+
+  /** Deterministic refusal text — never produced by an LLM, so attacker text cannot steer it. */
+  static buildAbortMessage(v: SecurityViolation): string {
+    const findings = v.findings && v.findings.length > 0 ? v.findings.join(", ") : "—";
+    const ingress = v.stage === "ingress";
+    return [
+      "**Görev güvenlik katmanı tarafından durduruldu.**",
+      "",
+      `- **Aşama:** \`${v.stage}\``,
+      `- **Sonuç:** \`${v.outcome}\``,
+      `- **Neden:** ${v.reason}`,
+      `- **Tespitler:** ${findings}`,
+      "",
+      ingress
+        ? "İstek giriş katmanında engellendi; hiçbir LLM'e veya ajana iletilmedi."
+        : "Akış bu noktada kesildi (fail-closed). Sonraki ajanlar çalıştırılmadı ve verifier onayı verilmedi.",
+    ].join("\n");
   }
 }

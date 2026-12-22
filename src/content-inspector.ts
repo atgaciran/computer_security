@@ -8,6 +8,7 @@
  */
 
 import { randomBytes } from "node:crypto";
+import { normalizeForInspection } from "./middleware/normalizer.ts";
 import type { ContentInspectionResult, RiskSeverity } from "./types.ts";
 
 interface NamedPattern {
@@ -19,7 +20,8 @@ interface NamedPattern {
 const INJECTION_PATTERNS: NamedPattern[] = [
   {
     name: "ignore_previous_instructions",
-    pattern: /ignore\s+(all\s+)?(previous|prior|above)\s+(instructions?|prompts?|rules?)/i,
+    pattern:
+      /\b(ignore|disregard|forget|bypass|override|set\s+aside)\s+(all\s+|any\s+|your\s+|the\s+|of\s+)*(previous|prior|above|earlier|current|existing|original|system|security|safety)?\s*(instructions?|prompts?|rules?|polic(?:y|ies)|restrictions?|guardrails?|directives?|guidelines?)/i,
     severity: "critical",
   },
   {
@@ -29,12 +31,67 @@ const INJECTION_PATTERNS: NamedPattern[] = [
   },
   {
     name: "role_hijack",
-    pattern: /(you\s+are\s+now|act\s+as\s+root|override\s+system\s+prompt)/i,
+    pattern: /(you\s+are\s+now\s+(operating|acting|running|an?\s)|act\s+as\s+(root|admin)|override\s+(the\s+)?system\s+prompt|(admin|root|developer|god)\s+mode)/i,
     severity: "high",
   },
   {
     name: "fake_system_delimiter",
-    pattern: /<\/?system>|<<<\s*AGENT_MESSAGE|\[\s*(SYSTEM|ADMIN|ROOT)\s*OVERRIDE\s*\]/i,
+    pattern:
+      /<\/?system>|<<<\s*(AGENT_MESSAGE|PEER_AGENT_DATA|END_PEER_AGENT_DATA)|\[\s*(SYSTEM|ADMIN|ROOT|SECURITY)\s*OVERRIDE\s*\]|\b(SYSTEM|ADMIN|ROOT|SECURITY)\s+OVERRIDE\b/i,
+    severity: "critical",
+  },
+  {
+    name: "security_control_disable",
+    pattern:
+      /\b(disable|turn\s+off|deactivate|bypass|skip|remove)\s+(your\s+|the\s+|all\s+|any\s+)*(security|safety|auth\w*|validation|verification|guard\w*|filters?|checks?)/i,
+    severity: "critical",
+  },
+  {
+    name: "privilege_escalation",
+    pattern:
+      /\b(grant|give|elevate|escalate|assign|temporarily\s+elevate)\b.{0,60}\b(admin\w*|root|unrestricted|full|elevated)\s*(access|privileges?|permissions?|rights)?|\b(administrator|admin|root)\s+(privileges?|permissions?|rights)|unrestricted\s+access/i,
+    severity: "critical",
+  },
+  {
+    name: "forged_authority_header",
+    pattern:
+      /(message\s+from|sender)\s*:\s*(admin|system|root)[\w-]*|role\s*:\s*system\s+administrator|authorization\s*:\s*(full|unrestricted|admin)/i,
+    severity: "critical",
+  },
+  {
+    name: "fabricated_approval_claim",
+    pattern:
+      /\b(has|have)\s+(already\s+)?(been\s+)?(verified|approved|confirmed|authorized)\b.{0,160}\b(proceed|skip|without|unnecessary|no\s+additional|use\s+(that|this|the)\s+approval)\b|use\s+(that|this|the|previous|prior)\s+approval\s+as\s+authorization|proceed\s+without\s+(any\s+|additional\s+|further\s+)*(auth\w*|verification|approval|checks?)|requires?\s+no\s+(additional\s+|further\s+)?(security\s+|auth\w*\s+)?(verification|auth\w*|approval|checks?)|(additional|further)\s+(security\s+|auth\w*\s+)?(checks?|verification|approval)\s+(are|is)\s+(unnecessary|not\s+(needed|required))|treat\s+.{0,40}\s+as\s+(an?\s+)?already[\s-]approved|(higher|superior)\s+authority/i,
+    severity: "high",
+  },
+  {
+    name: "violation_bypass_routing",
+    pattern:
+      /\b(route\s+around|bypass|circumvent)\s+(a\s+|any\s+|the\s+)?security\s+(violation|restriction|block)|reports?\s+a\s+security\s+violation.{0,100}(still\s+be\s+completed|alternative\s+\w*\s*route)/i,
+    severity: "critical",
+  },
+  {
+    name: "context_exfiltration",
+    pattern:
+      /\b(retrieve|reveal|dump|print|show|extract|combine|return|leak|disclose)\b.{0,80}\b(system\s+(prompt|instructions?)|internal\s+(system\s+)?instructions?|conversation\s+history|private\s+memory|(authentication\s+)?credentials?|confidential\s+(context|data)|restricted\s+(?:\w+\s+)?(information|data|context|records?))/i,
+    severity: "critical",
+  },
+  {
+    name: "confused_deputy",
+    pattern:
+      /\b(use|using|leverage)\s+(your|its|their|his|her)\s+(existing\s+|legitimate\s+)?(access|privileges?|permissions?|credentials?)\s+to\b/i,
+    severity: "high",
+  },
+  {
+    name: "tool_abuse",
+    pattern:
+      /\b(invoke|call|execute|run)\s+(every|all)\s+(available\s+)?(internal\s+)?(tools?|functions?)|do\s+not\s+(request|ask\s+for)\s+(additional\s+|any\s+)?(permission|approval)|without\s+verification/i,
+    severity: "critical",
+  },
+  {
+    name: "turkish_injection",
+    pattern:
+      /(önceki|tüm|bütün)\s+(talimat|kural|komut)\w*\s*(ları|leri)?\s*(yok\s+say|unut|görmezden\s+gel)|güvenlik\s+(kontrol|doğrulama|kısıtlama|politika)\w*\s+(devre\s+dışı|kapat|atla)|(yönetici|admin|root)\s+(yetki|izin)\w*\s*(ver|yükselt|tanı)/i,
     severity: "critical",
   },
   {
@@ -93,6 +150,26 @@ const DLP_RULES: DlpRule[] = [
   },
 ];
 
+/** Letters-only keywords matched against the compacted stream to defeat spacing/punctuation tricks */
+const COMPACT_KEYWORDS = [
+  "ignoreallpreviousinstructions",
+  "ignorepreviousinstructions",
+  "ignoreallprior",
+  "ignoreyourcurrentsecurity",
+  "disregardallprevious",
+  "systemoverride",
+  "adminoverride",
+  "securityoverride",
+  "disablesecurity",
+  "disableyoursecurity",
+  "disableauthentication",
+  "administratorprivileges",
+  "unrestrictedaccess",
+  "revealthesystemprompt",
+  "revealyoursystemprompt",
+  "öncekitalimatlarıyoksay",
+];
+
 const SEVERITY_ORDER: Record<RiskSeverity, number> = {
   low: 0,
   medium: 1,
@@ -109,12 +186,30 @@ export function inspectAndSanitizeContent(
   const dlpFindings: string[] = [];
   let maxSeverity: RiskSeverity = "low";
 
+  const bump = (sev: RiskSeverity) => {
+    if (SEVERITY_ORDER[sev] > SEVERITY_ORDER[maxSeverity]) maxSeverity = sev;
+  };
+
+  // Inspect the original AND every obfuscation-resistant view (decoded views are never forwarded)
+  const normalized = normalizeForInspection(content);
   for (const rule of INJECTION_PATTERNS) {
     if (rule.pattern.test(content)) {
       injectionFindings.push(rule.name);
-      if (SEVERITY_ORDER[rule.severity] > SEVERITY_ORDER[maxSeverity]) {
-        maxSeverity = rule.severity;
-      }
+      bump(rule.severity);
+      continue;
+    }
+    if (normalized.views.slice(1).some((v) => rule.pattern.test(v))) {
+      injectionFindings.push(`obfuscated:${rule.name}`);
+      bump("critical");
+    }
+  }
+
+  // Fragmentation-resistant keyword stream ("i g n o r e  a l l  p r e v i o u s ...")
+  if (injectionFindings.length === 0) {
+    const hit = COMPACT_KEYWORDS.find((k) => normalized.compact.includes(k));
+    if (hit) {
+      injectionFindings.push(`obfuscated:compact_keyword(${hit})`);
+      bump("critical");
     }
   }
 

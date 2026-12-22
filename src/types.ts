@@ -146,7 +146,19 @@ export type AuditOutcome =
   | "blocked_injection"
   | "blocked_hitl_denied"
   | "blocked_hitl_timeout"
-  | "hitl_approved";
+  | "hitl_approved"
+  // ── Central Security Middleware Pipeline outcomes ──
+  | "pipeline_allowed"
+  | "pipeline_redacted"
+  | "blocked_ingress"
+  | "blocked_llm_io"
+  | "blocked_plan_schema"
+  | "blocked_tool"
+  | "blocked_tool_result"
+  | "blocked_egress"
+  | "blocked_taint"
+  | "blocked_middleware_error"
+  | "task_aborted";
 
 export interface AuditEntry {
   id: string;

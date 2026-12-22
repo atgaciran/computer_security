@@ -95,6 +95,11 @@ export class InterAgentSecurityBroker {
     return this.agents.size;
   }
 
+  /** Shared hash-chained ledger so the central middleware pipeline writes into the same audit chain */
+  getAuditLedger(): AuditLedger {
+    return this.auditLedger;
+  }
+
   /** Register a shared AES-256-GCM session key for an ordered pair (sender -> receiver) */
   registerChannelKey(senderId: string, receiverId: string, keyBase64: string): void {
     this.channelKeys.set(`${senderId}->${receiverId}`, keyBase64);
