@@ -9,7 +9,9 @@
     "task": "node --env-file-if-exists=.env src/task-demo.ts",
     "server": "node --env-file-if-exists=.env src/server.ts",
     "typecheck": "tsc --noEmit",
-    "test": "node --test test/security-layer.test.ts"
+    "test": "node --test test/security-layer.test.ts test/redteam.test.ts",
+    "test:redteam": "node --test test/redteam.test.ts",
+    "redteam": "node src/redteam/report.ts"
   },
   "devDependencies": {
     "@types/node": "^22.10.0",
