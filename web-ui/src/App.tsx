@@ -80,7 +80,7 @@ interface ChatMessage {
 }
 
 function nowTime(): string {
-  return new Date().toLocaleTimeString("tr-TR", { hour: "2-digit", minute: "2-digit" });
+  return new Date().toLocaleTimeString("en-US", { hour: "2-digit", minute: "2-digit", hour12: false });
 }
 
 /** XSS-safe lightweight Markdown renderer (no dangerouslySetInnerHTML) */
@@ -167,7 +167,7 @@ export default function App() {
     {
       id: "welcome",
       sender: "system",
-      text: "Merhaba. Aşağıya bir görev yazdığında yalnızca gereken geçici subagentlar otomatik doğar; kritik bir işlem gerekirse doğrudan burada onayına sunulur.",
+      text: "Welcome. Enter a task below to dynamically spawn only the required ephemeral subagents; any privileged action will pause here for your approval.",
       time: nowTime(),
     },
   ]);
@@ -235,7 +235,7 @@ export default function App() {
       setIntegrity(data.auditIntegrity ?? { valid: true, totalEntries: 0 });
       await fetchAuditPage(auditPageRef.current, auditPageSizeRef.current);
     } catch {
-      setStatusBanner("Sunucuya bağlanılamadı (port 4100).");
+      setStatusBanner("Could not connect to server (port 4100).");
     }
   }
 
@@ -277,8 +277,8 @@ export default function App() {
       pushChat({
         sender: "system",
         text: decision.approved
-          ? `İşlem onaylandı (${decision.decidedBy}).`
-          : `İşlem reddedildi (${decision.decidedBy}).`,
+          ? `Action approved (${decision.decidedBy}).`
+          : `Action denied (${decision.decidedBy}).`,
       });
     });
 
@@ -298,9 +298,9 @@ export default function App() {
         text:
           report.finalResponse ||
           (report.completed
-            ? `Görev tamamlandı (${report.durationMs} ms).`
-            : "Görev güvenlik politikası veya operatör kararıyla durduruldu."),
-        meta: `${report.completed ? "Tamamlandı" : "Durduruldu"} · ${report.durationMs} ms · ${report.tenantId}`,
+            ? `Task completed (${report.durationMs} ms).`
+            : "Task stopped by security policy or operator decision."),
+        meta: `${report.completed ? "Completed" : "Stopped"} · ${report.durationMs} ms · ${report.tenantId}`,
         sources: report.verifiedSources,
         steps: report.steps,
       });
@@ -310,7 +310,7 @@ export default function App() {
       const d = JSON.parse(ev.data) as { error: string };
       setTaskRunning(false);
       setActiveSubagents([]);
-      pushChat({ sender: "system", text: `Hata: ${d.error}` });
+      pushChat({ sender: "system", text: `Error: ${d.error}` });
     });
 
     es.addEventListener("audit-updated", (ev) => {
@@ -342,18 +342,18 @@ export default function App() {
       if (!res.ok) {
         const err = await res.json().catch(() => ({}));
         setTaskRunning(false);
-        pushChat({ sender: "system", text: `Hata: ${err.error ?? "Görev başlatılamadı"}` });
+        pushChat({ sender: "system", text: `Error: ${err.error ?? "Failed to start task"}` });
       }
     } catch {
       setTaskRunning(false);
-      pushChat({ sender: "system", text: "Sunucuya bağlanılamadı." });
+      pushChat({ sender: "system", text: "Could not connect to server." });
     }
   }
 
   async function handleResolve(requestId: string, approved: boolean) {
     const reason =
       decisionNotes[requestId] ||
-      (approved ? "Operatör tarafından onaylandı" : "Operatör tarafından reddedildi");
+      (approved ? "Approved by operator" : "Denied by operator");
     const res = await fetch(`/api/hitl/${encodeURIComponent(requestId)}/resolve`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -365,7 +365,7 @@ export default function App() {
     });
     if (!res.ok) {
       const err = await res.json().catch(() => ({}));
-      setStatusBanner(`Hata: ${err.error ?? "Karar iletilemedi"}`);
+      setStatusBanner(`Error: ${err.error ?? "Could not submit decision"}`);
     }
   }
 
@@ -374,7 +374,7 @@ export default function App() {
       method: "POST",
     });
     if (res.ok) {
-      setStatusBanner(`"${agentId}" karantinadan çıkarıldı.`);
+      setStatusBanner(`"${agentId}" released from quarantine.`);
       await refreshState();
     }
   }
@@ -386,8 +386,8 @@ export default function App() {
     setAuditNotice({
       valid: data.valid,
       text: data.valid
-        ? `Denetim zinciri geçerli (${data.totalEntries} kayıt).`
-        : `Bütünlük ihlali tespit edildi (satır #${data.brokenAt}).`,
+        ? `Audit hash chain valid (${data.totalEntries} entries).`
+        : `Integrity violation detected (line #${data.brokenAt}).`,
     });
   }
 
@@ -405,22 +405,22 @@ export default function App() {
   const hitlWaitingIds = new Set(pendingHitl.flatMap((h) => [h.senderId, h.receiverId]));
 
   function getSubagentStatus(agentId: string): { label: string; cls: string } {
-    if (quarantinedIds.has(agentId)) return { label: "Karantinada", cls: "status-danger" };
-    if (hitlWaitingIds.has(agentId)) return { label: "Onay Bekliyor", cls: "status-warn" };
-    return { label: "Çalışıyor", cls: "status-active" };
+    if (quarantinedIds.has(agentId)) return { label: "Quarantined", cls: "status-danger" };
+    if (hitlWaitingIds.has(agentId)) return { label: "Awaiting Approval", cls: "status-warn" };
+    return { label: "Running", cls: "status-active" };
   }
 
   return (
     <div className="container">
       <header className="header">
         <div>
-          <h1>Güvenlik &amp; Onay Paneli</h1>
-          <p className="subtitle">Ajanlar Arası Bilgi Güvenliği ve İnsan Onayı</p>
+          <h1>Security &amp; Approval Console</h1>
+          <p className="subtitle">Inter-Agent Information Security &amp; Human-in-the-Loop Governance</p>
         </div>
         <div className="header-controls">
           <span className="pill pill-info">{llmProvider}</span>
           <span className={`pill ${connected ? "pill-ok" : "pill-danger"}`}>
-            {connected ? "Bağlı" : "Bağlantı Yok"}
+            {connected ? "Connected" : "Disconnected"}
           </span>
         </div>
       </header>
@@ -433,10 +433,10 @@ export default function App() {
           {quarantined.map((q) => (
             <div key={q.agentId} className="quarantine-item">
               <div>
-                <strong>Karantina:</strong> <span className="mono">{q.agentId}</span> ({q.strikes} ihlal)
+                <strong>Quarantine:</strong> <span className="mono">{q.agentId}</span> ({q.strikes} strikes)
               </div>
               <button className="btn btn-secondary" onClick={() => releaseAgent(q.agentId)}>
-                Serbest Bırak
+                Release
               </button>
             </div>
           ))}
@@ -447,8 +447,8 @@ export default function App() {
       <div className="chat-layout">
         <section className="card chat-card">
           <div className="card-header">
-            <h2>Sohbet</h2>
-            {taskRunning && <span className="badge badge-info">Çalışıyor...</span>}
+            <h2>Chat</h2>
+            {taskRunning && <span className="badge badge-info">Running...</span>}
           </div>
 
           <div className="chat-messages" ref={chatListRef}>
@@ -461,7 +461,7 @@ export default function App() {
                   {m.meta && <div className="bubble-meta">{m.meta}</div>}
                   {m.sources && m.sources.length > 0 && (
                     <div className="bubble-sources">
-                      <span className="sources-title">Kaynaklar:</span>
+                      <span className="sources-title">Sources:</span>
                       {m.sources.map((src, sIdx) => (
                         <a
                           key={sIdx}
@@ -479,7 +479,7 @@ export default function App() {
                     <div className="bubble-steps">
                       {m.steps.map((s, idx) => (
                         <div key={idx} className="trace-step">
-                          <span className="stage-tag">Aşama {s.stage}</span>
+                          <span className="stage-tag">Stage {s.stage}</span>
                           <span className="mono">
                             {s.from} → {s.to} ({s.action})
                           </span>
@@ -500,7 +500,7 @@ export default function App() {
                 <div className="hitl-item inline-hitl">
                   <div className="hitl-meta">
                     <span className="route">
-                      Onay Gerekli: {req.senderId} → {req.receiverId}
+                      Approval Required: {req.senderId} → {req.receiverId}
                     </span>
                     <span className="badge badge-warn">{req.action}</span>
                   </div>
@@ -511,7 +511,7 @@ export default function App() {
                       id={`note-${req.requestId}`}
                       name={`note-${req.requestId}`}
                       type="text"
-                      placeholder="Karar notu (opsiyonel)"
+                      placeholder="Decision note (optional)"
                       value={decisionNotes[req.requestId] ?? ""}
                       onChange={(e) =>
                         setDecisionNotes((prev) => ({ ...prev, [req.requestId]: e.target.value }))
@@ -521,13 +521,13 @@ export default function App() {
                       className="btn btn-approve"
                       onClick={() => handleResolve(req.requestId, true)}
                     >
-                      Onayla
+                      Approve
                     </button>
                     <button
                       className="btn btn-deny"
                       onClick={() => handleResolve(req.requestId, false)}
                     >
-                      Reddet
+                      Deny
                     </button>
                   </div>
                 </div>
@@ -548,14 +548,14 @@ export default function App() {
                   void runAutonomousTask();
                 }
               }}
-              placeholder="Görev veya mesaj yazın... (ör. Auth modülündeki açığı düzelt ve deploy et)"
+              placeholder="Enter a task or message... (e.g., Patch auth vulnerability and deploy release)"
             />
             <button
               className="btn btn-primary"
               disabled={taskRunning || !goalInput.trim()}
               onClick={runAutonomousTask}
             >
-              {taskRunning ? "Çalışıyor..." : "Gönder"}
+              {taskRunning ? "Running..." : "Send"}
             </button>
           </div>
         </section>
@@ -563,25 +563,25 @@ export default function App() {
         {/* Live Active Subagents Window */}
         <aside className="card agents-card">
           <div className="card-header">
-            <h2>Aktif Subagentlar</h2>
+            <h2>Active Subagents</h2>
             <span className="muted-inline">
               {quarantined.length > 0
-                ? `${quarantined.length} karantinada`
+                ? `${quarantined.length} quarantined`
                 : pendingHitl.length > 0
-                  ? `${pendingHitl.length} onay bekliyor`
+                  ? `${pendingHitl.length} awaiting approval`
                   : activeSubagents.length > 0
-                    ? `${activeSubagents.length} canlı`
-                    : "Beklemede"}
+                    ? `${activeSubagents.length} live`
+                    : "Idle"}
             </span>
           </div>
           <div className="agent-status-list">
             {activeSubagents.length === 0 ? (
               <div className="empty-state">
-                Şu anda çalışan geçici subagent yok. Görev gönderdiğinde yalnızca gereken subagentlar
-                burada canlı oluşur ve görev bitince imha edilir.
+                No ephemeral subagents are currently running. When you submit a task, only the
+                required subagents spawn here live and are torn down upon completion.
                 {lastTaskSubagentCount !== null && (
                   <div className="bubble-meta" style={{ marginTop: 8 }}>
-                    Son görev: {lastTaskSubagentCount} geçici subagent üretilip temizlendi.
+                    Last task: {lastTaskSubagentCount} ephemeral subagents spawned and torn down.
                   </div>
                 )}
               </div>
@@ -609,18 +609,18 @@ export default function App() {
       {/* Bottom Section: Paginated Audit Log */}
       <section className="card">
         <div className="card-header">
-          <h2>Denetim Kayıtları ({auditTotal})</h2>
+          <h2>Audit Ledger ({auditTotal})</h2>
           <div className="header-controls">
             <span className={`pill ${integrity.valid ? "pill-ok" : "pill-danger"}`}>
               {integrity.valid
-                ? `Zincir Geçerli (${integrity.totalEntries})`
-                : `Bütünlük Hatası (#${integrity.brokenAt})`}
+                ? `Chain Valid (${integrity.totalEntries})`
+                : `Integrity Error (#${integrity.brokenAt})`}
             </span>
             <button className="btn btn-secondary" onClick={verifyAudit}>
-              Doğrula
+              Verify
             </button>
             <label className="operator-input" htmlFor="audit-page-size">
-              Sayfa başı
+              Per page
               <select
                 id="audit-page-size"
                 name="auditPageSize"
@@ -656,11 +656,11 @@ export default function App() {
           <table>
             <thead>
               <tr>
-                <th>Saat</th>
-                <th>Gönderici → Alıcı</th>
-                <th>Aksiyon</th>
-                <th>Durum</th>
-                <th>Detay</th>
+                <th>Time</th>
+                <th>Sender → Receiver</th>
+                <th>Action</th>
+                <th>Outcome</th>
+                <th>Details</th>
                 <th>Hash</th>
               </tr>
             </thead>
@@ -668,13 +668,13 @@ export default function App() {
               {auditEntries.length === 0 ? (
                 <tr>
                   <td colSpan={6} className="empty-cell">
-                    Henüz kayıt yok.
+                    No audit entries yet.
                   </td>
                 </tr>
               ) : (
                 auditEntries.map((entry) => (
                   <tr key={entry.id}>
-                    <td className="mono">{new Date(entry.timestamp).toLocaleTimeString("tr-TR")}</td>
+                    <td className="mono">{new Date(entry.timestamp).toLocaleTimeString("en-US", { hour12: false })}</td>
                     <td className="mono">
                       {entry.senderId} → {entry.receiverId}
                     </td>
@@ -699,17 +699,17 @@ export default function App() {
               disabled={auditPage <= 1}
               onClick={() => void fetchAuditPage(auditPage - 1, auditPageSize)}
             >
-              ← Önceki
+              ← Previous
             </button>
             <span className="muted-inline">
-              Sayfa {auditPage} / {auditTotalPages}
+              Page {auditPage} / {auditTotalPages}
             </span>
             <button
               className="btn btn-secondary"
               disabled={auditPage >= auditTotalPages}
               onClick={() => void fetchAuditPage(auditPage + 1, auditPageSize)}
             >
-              Sonraki →
+              Next →
             </button>
           </div>
         )}
