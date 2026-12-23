@@ -1,0 +1,7 @@
+{
+  "datasetPath": "data/synthetic-agent-security-workload-v1.json",
+  "warmupRuns": 2,
+  "measuredRuns": 15,
+  "baseSeed": 1001,
+  "outputDir": "benchmarks/results"
+}

@@ -1,0 +1,42 @@
+name: CI — Build, Test, Typecheck & Security Scan
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: "npm"
+
+      - name: Install root dev dependencies
+        run: npm ci
+
+      - name: TypeScript static typecheck
+        run: npm run typecheck
+
+      - name: Run unit, scale & red-team tests
+        run: npm test
+
+      - name: Run reproducible benchmark suite
+        run: npm run benchmark
+
+      - name: Security dependency audit (root)
+        run: npm audit --audit-level=high
+
+      - name: Build Web Console (web-ui)
+        working-directory: web-ui
+        run: |
+          npm ci
+          npm run build
+          npm audit --audit-level=high

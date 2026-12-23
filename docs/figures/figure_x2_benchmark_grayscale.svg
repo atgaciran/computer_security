@@ -1,0 +1,58 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="760" height="360" viewBox="0 0 760 360" font-family="Arial, Helvetica, sans-serif">
+  <defs>
+    <pattern id="hatch-light" width="6" height="6" patternUnits="userSpaceOnUse">
+      <rect width="6" height="6" fill="#ffffff"/>
+      <path d="M 0 6 L 6 0" stroke="#555555" stroke-width="0.9"/>
+    </pattern>
+    <pattern id="hatch-diag" width="6" height="6" patternUnits="userSpaceOnUse">
+      <rect width="6" height="6" fill="#d9d9d9"/>
+      <path d="M 0 0 L 6 6 M 6 0 L 0 6" stroke="#333333" stroke-width="0.8"/>
+    </pattern>
+  </defs>
+  <rect width="760" height="360" fill="#ffffff"/>
+
+  <!-- Panel Titles -->
+  <text x="247" y="28" text-anchor="middle" font-size="12" font-weight="bold" fill="#000000">(a) Attack Block Rate — ABR (%) [Higher is Better]</text>
+  <text x="603" y="28" text-anchor="middle" font-size="12" font-weight="bold" fill="#000000">(b) Mean Latency (ms/op, ±1 SD)</text>
+
+  <!-- Axes & Grid -->
+  <line x1="65" y1="265" x2="430" y2="265" stroke="#cccccc" stroke-dasharray="3 3"/><text x="58" y="268" text-anchor="end" font-size="9" fill="#000000">0%</text><line x1="65" y1="217.5" x2="430" y2="217.5" stroke="#cccccc" stroke-dasharray="3 3"/><text x="58" y="220.5" text-anchor="end" font-size="9" fill="#000000">25%</text><line x1="65" y1="170" x2="430" y2="170" stroke="#cccccc" stroke-dasharray="3 3"/><text x="58" y="173" text-anchor="end" font-size="9" fill="#000000">50%</text><line x1="65" y1="122.5" x2="430" y2="122.5" stroke="#cccccc" stroke-dasharray="3 3"/><text x="58" y="125.5" text-anchor="end" font-size="9" fill="#000000">75%</text><line x1="65" y1="75" x2="430" y2="75" stroke="#cccccc" stroke-dasharray="3 3"/><text x="58" y="78" text-anchor="end" font-size="9" fill="#000000">100%</text>
+  <line x1="65" y1="70" x2="65" y2="265" stroke="#000000" stroke-width="1.4"/>
+  <line x1="65" y1="265" x2="430" y2="265" stroke="#000000" stroke-width="1.4"/>
+  <rect x="90" y="265.0" width="64" height="1.0" fill="url(#hatch-light)" stroke="#000000" stroke-width="1.3"/>
+  <text x="122" y="259.0" text-anchor="middle" font-size="10.5" font-weight="bold" fill="#000000">0.0%</text>
+  <text x="122" y="281" text-anchor="middle" font-size="9.5" fill="#000000">Baseline A</text><text x="122" y="293" text-anchor="middle" font-size="9" fill="#333333">(No Security)</text>
+  <rect x="215" y="236.5" width="64" height="28.5" fill="url(#hatch-diag)" stroke="#000000" stroke-width="1.3"/>
+  <text x="247" y="230.5" text-anchor="middle" font-size="10.5" font-weight="bold" fill="#000000">15.0%</text>
+  <text x="247" y="281" text-anchor="middle" font-size="9.5" fill="#000000">Baseline B</text><text x="247" y="293" text-anchor="middle" font-size="9" fill="#333333">(Static RBAC+Sig)</text>
+  <rect x="340" y="75.0" width="64" height="190.0" fill="#222222" stroke="#000000" stroke-width="1.3"/>
+  <text x="372" y="69.0" text-anchor="middle" font-size="10.5" font-weight="bold" fill="#000000">100.0%</text>
+  <text x="372" y="281" text-anchor="middle" font-size="9.5" fill="#000000">Proposed</text><text x="372" y="293" text-anchor="middle" font-size="9" fill="#333333">(Zero-Trust Full)</text>
+
+  <line x1="472" y1="265" x2="735" y2="265" stroke="#cccccc" stroke-dasharray="3 3"/><text x="466" y="268" text-anchor="end" font-size="9" fill="#000000">0.00</text><line x1="472" y1="217.5" x2="735" y2="217.5" stroke="#cccccc" stroke-dasharray="3 3"/><text x="466" y="220.5" text-anchor="end" font-size="9" fill="#000000">0.28</text><line x1="472" y1="170" x2="735" y2="170" stroke="#cccccc" stroke-dasharray="3 3"/><text x="466" y="173" text-anchor="end" font-size="9" fill="#000000">0.57</text><line x1="472" y1="122.5" x2="735" y2="122.5" stroke="#cccccc" stroke-dasharray="3 3"/><text x="466" y="125.5" text-anchor="end" font-size="9" fill="#000000">0.85</text><line x1="472" y1="75" x2="735" y2="75" stroke="#cccccc" stroke-dasharray="3 3"/><text x="466" y="78" text-anchor="end" font-size="9" fill="#000000">1.14</text>
+  <line x1="472" y1="70" x2="472" y2="265" stroke="#000000" stroke-width="1.4"/>
+  <line x1="472" y1="265" x2="735" y2="265" stroke="#000000" stroke-width="1.4"/>
+  <rect x="490" y="264.8" width="46" height="1.0" fill="url(#hatch-light)" stroke="#000000" stroke-width="1.3"/>
+  <line x1="513" y1="264.7" x2="513" y2="264.9" stroke="#000000" stroke-width="1.2"/><line x1="507" y1="264.7" x2="519" y2="264.7" stroke="#000000" stroke-width="1.2"/><line x1="507" y1="264.9" x2="519" y2="264.9" stroke="#000000" stroke-width="1.2"/>
+  <text x="513" y="258.7" text-anchor="middle" font-size="10" font-weight="bold" fill="#000000">0.00</text>
+  <text x="513" y="281" text-anchor="middle" font-size="9.5" fill="#000000">Base A</text>
+  <rect x="572" y="261.7" width="46" height="3.3" fill="url(#hatch-diag)" stroke="#000000" stroke-width="1.3"/>
+  <line x1="595" y1="260.8" x2="595" y2="262.6" stroke="#000000" stroke-width="1.2"/><line x1="589" y1="260.8" x2="601" y2="260.8" stroke="#000000" stroke-width="1.2"/><line x1="589" y1="262.6" x2="601" y2="262.6" stroke="#000000" stroke-width="1.2"/>
+  <text x="595" y="254.8" text-anchor="middle" font-size="10" font-weight="bold" fill="#000000">0.02</text>
+  <text x="595" y="281" text-anchor="middle" font-size="9.5" fill="#000000">Base B</text>
+  <rect x="654" y="122.3" width="46" height="142.7" fill="#222222" stroke="#000000" stroke-width="1.3"/>
+  <line x1="677" y1="113.0" x2="677" y2="131.6" stroke="#000000" stroke-width="1.2"/><line x1="671" y1="113.0" x2="683" y2="113.0" stroke="#000000" stroke-width="1.2"/><line x1="671" y1="131.6" x2="683" y2="131.6" stroke="#000000" stroke-width="1.2"/>
+  <text x="677" y="107.0" text-anchor="middle" font-size="10" font-weight="bold" fill="#000000">0.86</text>
+  <text x="677" y="281" text-anchor="middle" font-size="9.5" fill="#000000">Proposed</text>
+
+  <!-- Grayscale Legend -->
+  <g transform="translate(155, 320)">
+    <rect x="0" y="0" width="14" height="12" fill="url(#hatch-light)" stroke="#000000"/>
+    <text x="20" y="10" font-size="9.5" fill="#000000">Baseline A (No Security)</text>
+    <rect x="155" y="0" width="14" height="12" fill="url(#hatch-diag)" stroke="#000000"/>
+    <text x="175" y="10" font-size="9.5" fill="#000000">Baseline B (Static RBAC + Sig)</text>
+    <rect x="335" y="0" width="14" height="12" fill="#222222" stroke="#000000"/>
+    <text x="355" y="10" font-size="9.5" fill="#000000">Proposed (Zero-Trust Full)</text>
+  </g>
+</svg>

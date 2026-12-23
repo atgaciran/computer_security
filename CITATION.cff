@@ -1,0 +1,34 @@
+cff-version: 1.2.0
+title: "Zero-Trust Inter-Agent Information Security Layer for Autonomous Multi-Agent LLM Systems"
+message: "If you use this software or benchmark suite, please cite it using the metadata below."
+type: software
+version: "1.0.0"
+date-released: "2026-12-22"
+license: MIT
+repository-code: "https://github.com/atgaciran/computer_security"
+keywords:
+  - multi-agent systems
+  - zero-trust security
+  - large language models
+  - prompt injection
+  - end-to-end encryption
+  - access control
+  - audit ledger
+authors:
+  - family-names: "Seymen"
+    given-names: "Tolga"
+    orcid: "https://orcid.org/0009-0009-3929-6957"
+    affiliation: "Department of Computer Engineering, Gazi University, Ankara, Türkiye"
+  - family-names: "Sağıroğlu"
+    given-names: "Şeref"
+    affiliation: "Department of Computer Engineering, Gazi University, Ankara, Türkiye"
+preferred-citation:
+  type: incollection
+  title: "Zero-Trust Inter-Agent Information Security Architecture for Autonomous Multi-Agent LLM Systems"
+  collection-title: "Hands-On Computer Security"
+  year: 2026
+  authors:
+    - family-names: "Seymen"
+      given-names: "Tolga"
+    - family-names: "Sağıroğlu"
+      given-names: "Şeref"

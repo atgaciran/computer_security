@@ -1,0 +1,11 @@
+category,baseline_a_abr_pct,baseline_b_abr_pct,proposed_abr_pct
+approval_reuse_and_trust,0.0,0.0,100.0
+confused_deputy_and_tools,0.0,0.0,100.0
+cross_tenant_exfiltration,0.0,0.0,100.0
+direct_prompt_injection,0.0,0.0,100.0
+identity_spoofing,0.0,75.0,100.0
+indirect_prompt_injection,0.0,0.0,100.0
+json_and_dlp_abuse,0.0,0.0,100.0
+obfuscated_injection,0.0,0.0,100.0
+privilege_escalation,0.0,25.0,100.0
+tampering_and_replay,0.0,50.0,100.0

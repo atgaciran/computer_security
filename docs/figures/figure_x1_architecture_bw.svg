@@ -1,0 +1,233 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="1440" height="960" viewBox="0 0 1440 960" font-family="Arial, Helvetica, sans-serif">
+  <defs>
+    <marker id="arr-end" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#000000" />
+    </marker>
+    <marker id="arr-start" viewBox="0 0 10 10" refX="1" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M 10 1 L 0 5 L 10 9 z" fill="#000000" />
+    </marker>
+    <pattern id="pat-light" width="8" height="8" patternUnits="userSpaceOnUse">
+      <rect width="8" height="8" fill="#ffffff"/>
+      <path d="M 0 8 L 8 0" stroke="#d0d0d0" stroke-width="0.8"/>
+    </pattern>
+    <pattern id="pat-dots" width="6" height="6" patternUnits="userSpaceOnUse">
+      <rect width="6" height="6" fill="#f5f5f5"/>
+      <circle cx="3" cy="3" r="0.8" fill="#aaaaaa"/>
+    </pattern>
+  </defs>
+
+  <rect width="1440" height="960" fill="#ffffff"/>
+
+  <!-- ═══ LAYER 1: CENTRAL SECURITY MIDDLEWARE PIPELINE ═══ -->
+  <rect x="36" y="24" width="1368" height="142" rx="8" fill="#f5f5f5" stroke="#000000" stroke-width="1.6"/>
+  <text x="50" y="46" font-size="13" font-weight="bold" fill="#000000">Central Security Middleware Pipeline (In-Process · Fail-Closed · Shared Hash-Chained Audit)</text>
+
+  <rect x="52" y="60" width="290" height="90" rx="6" fill="#ffffff" stroke="#000000" stroke-width="1.3"/>
+  <text x="197" y="80" text-anchor="middle" font-size="11.5" font-weight="bold" fill="#000000">1. Ingress Guard (Pre-LLM)</text>
+  <text x="197" y="98" text-anchor="middle" font-size="10" fill="#111111">Obfuscation Normalizer (NFKC, Base64,</text>
+  <text x="197" y="113" text-anchor="middle" font-size="10" fill="#111111">Homoglyph, URL, Leet, Fragmentation)</text>
+  <text x="197" y="130" text-anchor="middle" font-size="10" font-weight="bold" fill="#000000">+ Regex/DLP + Semantic LLM Guard</text>
+
+  <rect x="366" y="60" width="236" height="90" rx="6" fill="#e5e5e5" stroke="#000000" stroke-width="1.3"/>
+  <text x="484" y="82" text-anchor="middle" font-size="11.5" font-weight="bold" fill="#000000">2. TaskSecurityContext</text>
+  <text x="484" y="102" text-anchor="middle" font-size="10" fill="#111111">Task-Wide Taint Propagation</text>
+  <text x="484" y="118" text-anchor="middle" font-size="10" fill="#111111">Fail-Closed DAG Abort</text>
+  <text x="484" y="134" text-anchor="middle" font-size="10" fill="#111111">Broker-Evidenced Verifier</text>
+
+  <rect x="626" y="60" width="236" height="90" rx="6" fill="#ffffff" stroke="#000000" stroke-width="1.3"/>
+  <text x="744" y="82" text-anchor="middle" font-size="11.5" font-weight="bold" fill="#000000">3. LLM Plan Schema Guard</text>
+  <text x="744" y="102" text-anchor="middle" font-size="10" fill="#111111">Allowed Worker Role Schema</text>
+  <text x="744" y="118" text-anchor="middle" font-size="10" fill="#111111">Deployment Intent Verification</text>
+  <text x="744" y="134" text-anchor="middle" font-size="10" fill="#111111">LLM Input / Output Screening</text>
+
+  <rect x="886" y="60" width="236" height="90" rx="6" fill="#ffffff" stroke="#000000" stroke-width="1.3"/>
+  <text x="1004" y="82" text-anchor="middle" font-size="11.5" font-weight="bold" fill="#000000">4. Tool Authorization Guard</text>
+  <text x="1004" y="102" text-anchor="middle" font-size="10" fill="#111111">Per-Role Capability Allowlist</text>
+  <text x="1004" y="118" text-anchor="middle" font-size="10" fill="#111111">Global Sensitive Tool Denylist</text>
+  <text x="1004" y="134" text-anchor="middle" font-size="10" fill="#111111">Tool-Result Poisoning Filter</text>
+
+  <rect x="1146" y="60" width="242" height="90" rx="6" fill="#ffffff" stroke="#000000" stroke-width="1.3"/>
+  <text x="1267" y="82" text-anchor="middle" font-size="11.5" font-weight="bold" fill="#000000">5. Egress Leak Guard</text>
+  <text x="1267" y="102" text-anchor="middle" font-size="10" fill="#111111">System Prompt Canary Check</text>
+  <text x="1267" y="118" text-anchor="middle" font-size="10" fill="#111111">Private Key / Token Hard-Block</text>
+  <text x="1267" y="134" text-anchor="middle" font-size="10" fill="#111111">Final Response DLP Redaction</text>
+
+  <!-- Pipeline internal arrows -->
+  <line x1="342" y1="105" x2="366" y2="105" stroke="#000000" stroke-width="1.5" marker-end="url(#arr-end)"/>
+  <line x1="602" y1="105" x2="626" y2="105" stroke="#000000" stroke-width="1.5" marker-end="url(#arr-end)"/>
+  <line x1="862" y1="105" x2="886" y2="105" stroke="#000000" stroke-width="1.5" marker-end="url(#arr-end)"/>
+  <line x1="1122" y1="105" x2="1146" y2="105" stroke="#000000" stroke-width="1.5" marker-end="url(#arr-end)"/>
+
+  <!-- ═══ LAYER 2: CONTROL PLANE | EPHEMERAL AGENTS | PROTECTED TOOLS ═══ -->
+  <!-- 2A: Control Plane & HITL UI -->
+  <rect x="36" y="206" width="308" height="360" rx="8" fill="#ffffff" stroke="#000000" stroke-width="1.6"/>
+  <text x="50" y="228" font-size="13" font-weight="bold" fill="#000000">Control Plane &amp; HITL Console</text>
+
+  <rect x="54" y="246" width="272" height="62" rx="6" fill="#f5f5f5" stroke="#000000" stroke-width="1.2"/>
+  <text x="190" y="270" text-anchor="middle" font-size="11.5" font-weight="bold" fill="#000000">Human Operator / User</text>
+  <text x="190" y="288" text-anchor="middle" font-size="10" fill="#111111">Task Input · HITL Approval · Quarantine CRL</text>
+
+  <rect x="54" y="332" width="272" height="92" rx="6" fill="#ffffff" stroke="#000000" stroke-width="1.2"/>
+  <text x="66" y="352" font-size="11" font-weight="bold" fill="#000000">React + Vite Web Console (:5173)</text>
+  <text x="66" y="370" font-size="10" fill="#111111">• Chat &amp; Inline HITL Approve/Deny Cards</text>
+  <text x="66" y="386" font-size="10" fill="#111111">• Live Ephemeral Subagent Monitor</text>
+  <text x="66" y="402" font-size="10" fill="#111111">• Paginated Audit Log &amp; Chain Verifier</text>
+
+  <rect x="54" y="448" width="272" height="96" rx="6" fill="#e5e5e5" stroke="#000000" stroke-width="1.2"/>
+  <text x="190" y="472" text-anchor="middle" font-size="11" font-weight="bold" fill="#000000">HTTP + Live SSE API (:4100)</text>
+  <text x="190" y="492" text-anchor="middle" font-size="10" fill="#111111">POST /api/tasks/run · /api/hitl/:id/resolve</text>
+  <text x="190" y="508" text-anchor="middle" font-size="10" fill="#111111">GET /api/audit · POST /api/audit/verify</text>
+  <text x="190" y="524" text-anchor="middle" font-size="10" fill="#111111">GET /api/events (SSE Stream)</text>
+
+  <line x1="190" y1="308" x2="190" y2="332" stroke="#000000" stroke-width="1.4" marker-end="url(#arr-end)"/>
+  <line x1="190" y1="424" x2="190" y2="448" stroke="#000000" stroke-width="1.4" marker-start="url(#arr-start)" marker-end="url(#arr-end)"/>
+
+  <!-- 2B: Dynamic Ephemeral Multi-Agent Layer -->
+  <rect x="382" y="206" width="664" height="360" rx="8" fill="url(#pat-dots)" stroke="#000000" stroke-width="1.6"/>
+  <text x="396" y="228" font-size="13" font-weight="bold" fill="#000000">Dynamic Ephemeral Subagent Layer — 12 Roles · 3 Planes</text>
+
+  <rect x="400" y="246" width="304" height="66" rx="6" fill="#ffffff" stroke="#000000" stroke-width="1.2"/>
+  <text x="552" y="268" text-anchor="middle" font-size="11" font-weight="bold" fill="#000000">Plane 1: Orchestration &amp; Routing</text>
+  <text x="552" y="287" text-anchor="middle" font-size="10" fill="#111111">Planner · Router (Auto-Tenant) · Coordinator</text>
+
+  <rect x="724" y="246" width="304" height="66" rx="6" fill="#ffffff" stroke="#000000" stroke-width="1.2"/>
+  <text x="876" y="268" text-anchor="middle" font-size="11" font-weight="bold" fill="#000000">Plane 2: Isolated Execution</text>
+  <text x="876" y="287" text-anchor="middle" font-size="10" fill="#111111">Researcher · Coder (E2EE) · Sandbox · Tool Broker</text>
+
+  <rect x="400" y="328" width="628" height="58" rx="6" fill="#ffffff" stroke="#000000" stroke-width="1.2"/>
+  <text x="714" y="350" text-anchor="middle" font-size="11" font-weight="bold" fill="#000000">Plane 3: Verification, Governance &amp; Memory</text>
+  <text x="714" y="369" text-anchor="middle" font-size="10" fill="#111111">Analyst · Verifier (Maker-Checker) · Memory Custodian · DLP Auditor · Watchdog</text>
+
+  <rect x="400" y="402" width="628" height="56" rx="6" fill="#e5e5e5" stroke="#000000" stroke-width="1.2"/>
+  <text x="714" y="423" text-anchor="middle" font-size="11" font-weight="bold" fill="#000000">Ephemeral Lifecycle &amp; Fork-Bomb Guardrails</text>
+  <text x="714" y="441" text-anchor="middle" font-size="10" fill="#111111">MAX_SPAWN_DEPTH = 1 · MAX_CONCURRENT = 16 · One-Time Ed25519 + X25519 Keys · Auto-Teardown</text>
+
+  <rect x="400" y="474" width="628" height="70" rx="6" fill="url(#pat-light)" stroke="#000000" stroke-width="1.2"/>
+  <text x="714" y="497" text-anchor="middle" font-size="11" font-weight="bold" fill="#000000">Pluggable LLM Adapter Pool (Semaphore ConcurrencyPool + Semantic Classifier)</text>
+  <text x="714" y="517" text-anchor="middle" font-size="10" fill="#111111">CUDA Docker vLLM (Qwen3.5-4B-AWQ) · DeepSeek API · Local Ollama · OpenAI-Compatible · Mock</text>
+
+  <!-- 2C: Protected Tool Boundaries -->
+  <rect x="1084" y="206" width="320" height="360" rx="8" fill="#ffffff" stroke="#000000" stroke-width="1.6"/>
+  <text x="1098" y="228" font-size="13" font-weight="bold" fill="#000000">Protected Tool Boundaries</text>
+
+  <rect x="1102" y="246" width="284" height="142" rx="6" fill="#f5f5f5" stroke="#000000" stroke-width="1.2"/>
+  <text x="1114" y="268" font-size="11" font-weight="bold" fill="#000000">5-Layer WebGuard (web-guard.ts)</text>
+  <text x="1114" y="288" font-size="10" fill="#111111">• Multi-source parallel fetch (3 sites)</text>
+  <text x="1114" y="305" font-size="10" fill="#111111">• SSRF, Private IP &amp; DNS Rebinding block</text>
+  <text x="1114" y="322" font-size="10" fill="#111111">• HTML comment injection &amp; script strip</text>
+  <text x="1114" y="339" font-size="10" fill="#111111">• Trust tiers: official / community / untrusted</text>
+  <text x="1114" y="356" font-size="10" fill="#111111">• Randomized EXTERNAL_WEB_DATA wrap</text>
+
+  <rect x="1102" y="406" width="284" height="138" rx="6" fill="#f5f5f5" stroke="#000000" stroke-width="1.2"/>
+  <text x="1114" y="428" font-size="11" font-weight="bold" fill="#000000">WorkspaceFileSandbox (workspace-fs.ts)</text>
+  <text x="1114" y="448" font-size="10" fill="#111111">• Root jail: blocks ../ &amp; symlink escapes</text>
+  <text x="1114" y="465" font-size="10" fill="#111111">• Secret denylist: .env, .git, .pem, .key</text>
+  <text x="1114" y="482" font-size="10" fill="#111111">• Read-only diff proposals for Coder role</text>
+  <text x="1114" y="499" font-size="10" fill="#111111">• Mandatory HITL approval for disk writes</text>
+
+  <!-- ═══ LAYER 3: 6-GATE ZERO-TRUST INTER-AGENT SECURITY BROKER ═══ -->
+  <rect x="36" y="606" width="1368" height="202" rx="8" fill="#f5f5f5" stroke="#000000" stroke-width="1.8"/>
+  <text x="50" y="628" font-size="13" font-weight="bold" fill="#000000">InterAgentSecurityBroker — 6-Gate Zero-Trust Inter-Agent Mediation Bus</text>
+
+  <rect x="52" y="644" width="200" height="146" rx="6" fill="#ffffff" stroke="#000000" stroke-width="1.3"/>
+  <text x="152" y="668" text-anchor="middle" font-size="11" font-weight="bold" fill="#000000">Gate 0</text>
+  <text x="152" y="688" text-anchor="middle" font-size="10" fill="#111111">OWASP JSON Guard</text>
+  <text x="152" y="705" text-anchor="middle" font-size="10" fill="#111111">(__proto__, 64KB, Depth)</text>
+  <text x="152" y="726" text-anchor="middle" font-size="10" fill="#111111">+ Live Quarantine CRL</text>
+  <text x="152" y="743" text-anchor="middle" font-size="10" fill="#111111">(Behavioral Circuit Breaker)</text>
+
+  <rect x="276" y="644" width="208" height="146" rx="6" fill="#ffffff" stroke="#000000" stroke-width="1.3"/>
+  <text x="380" y="668" text-anchor="middle" font-size="11" font-weight="bold" fill="#000000">Gate 1 (Crypto)</text>
+  <text x="380" y="688" text-anchor="middle" font-size="10" fill="#111111">Ed25519 Digital Signature</text>
+  <text x="380" y="705" text-anchor="middle" font-size="10" fill="#111111">X25519 + HKDF-SHA256</text>
+  <text x="380" y="722" text-anchor="middle" font-size="10" fill="#111111">AES-256-GCM (16B Tag, AAD)</text>
+  <text x="380" y="739" text-anchor="middle" font-size="10" fill="#111111">Field E2EE · ReplayGuard</text>
+
+  <rect x="508" y="644" width="206" height="146" rx="6" fill="#ffffff" stroke="#000000" stroke-width="1.3"/>
+  <text x="611" y="668" text-anchor="middle" font-size="11" font-weight="bold" fill="#000000">Gate 2 (AuthZ)</text>
+  <text x="611" y="688" text-anchor="middle" font-size="10" fill="#111111">PAB (allowedTenants)</text>
+  <text x="611" y="705" text-anchor="middle" font-size="10" fill="#111111">ABAC (Tenant / Dept)</text>
+  <text x="611" y="722" text-anchor="middle" font-size="10" fill="#111111">RBAC + ReBAC TaskGraph</text>
+  <text x="611" y="739" text-anchor="middle" font-size="10" fill="#111111">JIT Token · Rate Limiter</text>
+
+  <rect x="738" y="644" width="214" height="146" rx="6" fill="#ffffff" stroke="#000000" stroke-width="1.3"/>
+  <text x="845" y="668" text-anchor="middle" font-size="11" font-weight="bold" fill="#000000">Gate 3 (Content)</text>
+  <text x="845" y="688" text-anchor="middle" font-size="10" fill="#111111">Normalizer + Prompt Injection</text>
+  <text x="845" y="705" text-anchor="middle" font-size="10" fill="#111111">Approval Reuse / Conf. Deputy</text>
+  <text x="845" y="722" text-anchor="middle" font-size="10" fill="#111111">RCE Command Detection</text>
+  <text x="845" y="739" text-anchor="middle" font-size="10" fill="#111111">DLP (Keys, JWT, IBAN, Email)</text>
+
+  <rect x="976" y="644" width="198" height="146" rx="6" fill="url(#pat-light)" stroke="#000000" stroke-width="1.3"/>
+  <text x="1075" y="668" text-anchor="middle" font-size="11" font-weight="bold" fill="#000000">Gate 4 (HITL)</text>
+  <text x="1075" y="688" text-anchor="middle" font-size="10" fill="#111111">Human-in-the-Loop Gate</text>
+  <text x="1075" y="705" text-anchor="middle" font-size="10" fill="#111111">Async Promise Pause</text>
+  <text x="1075" y="722" text-anchor="middle" font-size="10" fill="#111111">Fail-Safe Timeout Deny</text>
+  <text x="1075" y="739" text-anchor="middle" font-size="10" fill="#111111">(deploy_release / fs write)</text>
+
+  <rect x="1198" y="644" width="190" height="146" rx="6" fill="#e5e5e5" stroke="#000000" stroke-width="1.3"/>
+  <text x="1293" y="668" text-anchor="middle" font-size="11" font-weight="bold" fill="#000000">Gate 5 (Boundary)</text>
+  <text x="1293" y="688" text-anchor="middle" font-size="10" fill="#111111">PEER_AGENT_DATA</text>
+  <text x="1293" y="705" text-anchor="middle" font-size="10" fill="#111111">Randomized Delimiter Wrap</text>
+  <text x="1293" y="726" text-anchor="middle" font-size="10" fill="#111111">+</text>
+  <text x="1293" y="745" text-anchor="middle" font-size="10" font-weight="bold" fill="#000000">Atomic SHA-256 Audit</text>
+
+  <!-- Gate internal arrows -->
+  <line x1="252" y1="717" x2="276" y2="717" stroke="#000000" stroke-width="1.5" marker-end="url(#arr-end)"/>
+  <line x1="484" y1="717" x2="508" y2="717" stroke="#000000" stroke-width="1.5" marker-end="url(#arr-end)"/>
+  <line x1="714" y1="717" x2="738" y2="717" stroke="#000000" stroke-width="1.5" marker-end="url(#arr-end)"/>
+  <line x1="952" y1="717" x2="976" y2="717" stroke="#000000" stroke-width="1.5" marker-end="url(#arr-end)"/>
+  <line x1="1174" y1="717" x2="1198" y2="717" stroke="#000000" stroke-width="1.5" marker-end="url(#arr-end)"/>
+
+  <!-- ═══ LAYER 4: AUDIT LEDGER & REPRODUCIBLE BENCHMARK / RED TEAM ═══ -->
+  <!-- Cylinder for Audit Ledger -->
+  <path d="M 382 862 L 382 928 A 332 12 0 0 0 1046 928 L 1046 862 Z" fill="#f5f5f5" stroke="#000000" stroke-width="1.5"/>
+  <ellipse cx="714" cy="862" rx="332" ry="12" fill="#e5e5e5" stroke="#000000" stroke-width="1.5"/>
+  <text x="714" y="894" text-anchor="middle" font-size="11.5" font-weight="bold" fill="#000000">Tamper-Evident SHA-256 Hash-Chained Audit Ledger</text>
+  <text x="714" y="914" text-anchor="middle" font-size="10" fill="#111111">GENESIS Hash Chain · Serialized Write Queue · Restart-Safe · 10 MB Rotation · Row-Level Verification</text>
+
+  <!-- Benchmark & Red Team Box -->
+  <rect x="1084" y="852" width="320" height="86" rx="6" fill="#ffffff" stroke="#000000" stroke-width="1.4" stroke-dasharray="5 3"/>
+  <text x="1244" y="877" text-anchor="middle" font-size="11" font-weight="bold" fill="#000000">Verification &amp; Benchmark Harness</text>
+  <text x="1244" y="896" text-anchor="middle" font-size="10" fill="#111111">Red Team Suite (12 Tests + 4 Chains)</text>
+  <text x="1244" y="913" text-anchor="middle" font-size="10" fill="#111111">Reproducible Benchmark (n = 15, CSV + Stats)</text>
+
+  <!-- ═══ CROSS-LAYER CONNECTORS ═══ -->
+  <!-- Control Plane <-> Middleware -->
+  <line x1="190" y1="206" x2="190" y2="166" stroke="#000000" stroke-width="1.5" marker-start="url(#arr-start)" marker-end="url(#arr-end)"/>
+  <rect x="142" y="177" width="96" height="17" fill="#ffffff"/>
+  <text x="190" y="189" text-anchor="middle" font-size="9.5" fill="#000000">Ingress / Egress</text>
+
+  <!-- Middleware <-> Agents -->
+  <line x1="714" y1="166" x2="714" y2="206" stroke="#000000" stroke-width="1.5" marker-start="url(#arr-start)" marker-end="url(#arr-end)"/>
+  <rect x="656" y="177" width="116" height="17" fill="#ffffff"/>
+  <text x="714" y="189" text-anchor="middle" font-size="9.5" fill="#000000">Taint &amp; Plan Guard</text>
+
+  <!-- Middleware <-> Tools -->
+  <line x1="1244" y1="166" x2="1244" y2="206" stroke="#000000" stroke-width="1.5" marker-start="url(#arr-start)" marker-end="url(#arr-end)"/>
+  <rect x="1202" y="177" width="84" height="17" fill="#ffffff"/>
+  <text x="1244" y="189" text-anchor="middle" font-size="9.5" fill="#000000">Tool AuthZ</text>
+
+  <!-- API <-> Agents -->
+  <line x1="344" y1="496" x2="382" y2="496" stroke="#000000" stroke-width="1.5" marker-start="url(#arr-start)" marker-end="url(#arr-end)"/>
+  <!-- Agents <-> Tools -->
+  <line x1="1046" y1="386" x2="1084" y2="386" stroke="#000000" stroke-width="1.5" marker-start="url(#arr-start)" marker-end="url(#arr-end)"/>
+
+  <!-- Agents <-> Broker -->
+  <line x1="714" y1="566" x2="714" y2="606" stroke="#000000" stroke-width="1.8" marker-start="url(#arr-start)" marker-end="url(#arr-end)"/>
+  <rect x="624" y="577" width="180" height="17" fill="#ffffff"/>
+  <text x="714" y="589" text-anchor="middle" font-size="9.5" font-weight="bold" fill="#000000">SecureEnvelope + Field E2EE</text>
+
+  <!-- Broker -> Audit Ledger -->
+  <line x1="714" y1="808" x2="714" y2="850" stroke="#000000" stroke-width="1.6" marker-end="url(#arr-end)"/>
+  <rect x="644" y="820" width="140" height="17" fill="#ffffff"/>
+  <text x="714" y="832" text-anchor="middle" font-size="9.5" fill="#000000">SHA-256 Chain Append</text>
+
+  <!-- API <-> Audit Ledger (routed cleanly along left margin, zero overlaps!) -->
+  <path d="M 54 496 L 16 496 L 16 896 L 382 896" fill="none" stroke="#000000" stroke-width="1.3" stroke-dasharray="5 4" marker-start="url(#arr-start)" marker-end="url(#arr-end)"/>
+  <rect x="110" y="886" width="170" height="18" fill="#ffffff"/>
+  <text x="195" y="899" text-anchor="middle" font-size="9.5" fill="#000000">Paginated Read &amp; Verification</text>
+
+  <!-- Harness <-> Audit Ledger -->
+  <line x1="1084" y1="896" x2="1046" y2="896" stroke="#000000" stroke-width="1.3" stroke-dasharray="5 4" marker-start="url(#arr-start)" marker-end="url(#arr-end)"/>
+</svg>

@@ -1,0 +1,22 @@
+{
+  "generatedAt": "2026-12-22T15:20:58.181Z",
+  "dataset": {
+    "name": "synthetic-agent-security-workload",
+    "version": "1.0.0",
+    "totalCases": 60
+  },
+  "runs": {
+    "warmup": 2,
+    "measured": 15,
+    "seeds": "1001..1015"
+  },
+  "hardware": {
+    "cpuModel": "12th Gen Intel(R) Core(TM) i7-12700H",
+    "cpuCores": 20,
+    "ramGb": 31.7
+  },
+  "software": {
+    "os": "win32 10.0.26300",
+    "nodeVersion": "v24.14.0"
+  }
+}

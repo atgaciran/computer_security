@@ -1,0 +1,4 @@
+method,abr_mean_pct,abr_sd_pct,asr_mean_pct,fpr_mean_pct,f1_mean_pct,latency_mean_ms,latency_sd_ms,latency_ci95_ms,throughput_mean_ops_sec,throughput_sd_ops_sec
+"Baseline A (No Security)",0.00,0.00,100.00,0.00,0.00,0.0012,0.0007,0.0004,944120.1,262549.6
+"Baseline B (Static RBAC + Sig)",15.00,0.00,85.00,0.00,26.09,0.0197,0.0054,0.0030,53504.8,11052.4
+"Proposed (Zero-Trust Full)",100.00,0.00,0.00,0.00,100.00,0.8553,0.0557,0.0309,1173.8,75.4

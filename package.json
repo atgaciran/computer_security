@@ -11,7 +11,8 @@
     "typecheck": "tsc --noEmit",
     "test": "node --test test/security-layer.test.ts test/redteam.test.ts",
     "test:redteam": "node --test test/redteam.test.ts",
-    "redteam": "node src/redteam/report.ts"
+    "redteam": "node src/redteam/report.ts",
+    "benchmark": "node benchmarks/run-benchmark.ts"
   },
   "devDependencies": {
     "@types/node": "^22.10.0",
