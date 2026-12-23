@@ -413,11 +413,12 @@ export function createDefaultSecurityPipeline(params: {
     .use(sizeLimitMiddleware())
     .use(taintGateMiddleware())
     .use(toolAuthorizationMiddleware(params.toolPolicy))
+    .use(leakGuardMiddleware())
     .use(contentInspectionMiddleware());
 
   if (classifier) {
     pipeline.use(semanticGuardMiddleware({ classifier }));
   }
 
-  return pipeline.use(leakGuardMiddleware());
+  return pipeline;
 }
